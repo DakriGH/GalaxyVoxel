@@ -94,9 +94,27 @@ striscio fino all'orizzonte.
 vista con le zone che sembrano storte è il modo per capire, in cinque secondi, se quello che si sta
 guardando è geometria o prospettiva.
 
-Morale, e vale oltre questo progetto: **misurare nello spazio in cui si guarda**. La geometria della
-griglia era una parte piccola del problema percepito, e ottimizzarla — pur essendo giusto in sé —
-non poteva cambiare quello che si vede.
+### 1c. Quello che resta davvero visibile: otto mulinelli
+
+Le medie dicevano «10% di superficie non quadra» e sembrava poco. **Guardare il render invece che i
+numeri** ha mostrato dov'è quel 10%: tutto concentrato sugli **otto spigoli del cubo**, dove tre
+celle si incontrano e la griglia fa un **mulinello**. Attivando «Segna gli 8 spigoli» i marcatori
+cadono esattamente sui punti che danno fastidio.
+
+L'occhio non media: si aggancia alla **discontinuità di direzione** della griglia, non alla forma
+media della cella. Una media bassa sparsa ovunque è invisibile; la stessa quantità concentrata in
+otto stelle è la prima cosa che si nota. Per questo tre giri di ottimizzazione della mappatura non
+hanno cambiato l'impressione.
+
+E quei mulinelli **non si tolgono**: sono i vertici di grado 3 che Eulero impone. Le uniche strade
+sono restringerne l'estensione (fatto: dal 69% al 10%), **nasconderli** sotto del contenuto — un
+oceano, una calotta, un vulcano sugli otto punti — oppure abbandonare i quadrilateri per una
+griglia esagonale, che ha 12 difetti a pentagono molto più miti, al prezzo che i voxel smettono di
+essere cubi.
+
+Morale, e vale oltre questo progetto: **misurare nello spazio in cui si guarda, e guardare il
+render**. Ho passato tre versioni a ottimizzare medie su una superficie curva senza mai aprire
+un'immagine. La media era la statistica sbagliata e lo spazio era quello sbagliato.
 
 ### 2. Distorsione radiale → accettata e legata alla taglia
 
@@ -180,6 +198,9 @@ tools/ottimizza-mappa.mjs  cerca i coefficienti della mappatura conforme (Nelder
 - **L'adiacenza fra facce del cubo non usa una tabella dei 24 casi.** Si esce in coordinate cubo lineari,
   si riclassifica l'asse dominante e si rientra. `test/planet.test.mjs` verifica che il vicinato sia
   simmetrico su tutti i bordi.
+- **Guardare il render, non solo i numeri.** Il difetto rimasto — otto mulinelli agli spigoli del
+  cubo — era invisibile in ogni media che avevo calcolato, e ovvio nella prima immagine che ho
+  aperto. L'occhio si aggancia alle discontinuità, e una media non le vede.
 - **Misurare nello spazio in cui si guarda.** Per tre versioni ho misurato la cella sulla sfera e
   concluso ogni volta che il risultato sarebbe migliorato: sullo schermo non è cambiato niente,
   perché la prospettiva contribuisce 25° di sbieco contro i 0.9° della geometria. La griglia ora è

@@ -11,7 +11,7 @@ import {
   creaMaterialeVoxel, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
 
-export const VERSIONE = 'v5 · 16-08-2026';
+export const VERSIONE = 'v6 · 16-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -71,6 +71,7 @@ let nucleo = null;
 let alone = null;
 let cursore = null;
 let matCursore = null;
+let spigoli = null;
 
 let pennello = { tipo: 'blocco', id: 1 };  // blocco | prop
 let modo = 'costruisci';
@@ -133,6 +134,11 @@ function caricaPianeta(N, seed, nomeMappa) {
   );
   scene.add(alone);
 
+  if (spigoli) { scene.remove(spigoli); spigoli.geometry.dispose(); spigoli.material.dispose(); }
+  spigoli = segnaSpigoli();
+  spigoli.visible = $('spigoli').checked;
+  scene.add(spigoli);
+
   matCursore = creaMaterialeCursore(world.N, world.R);
   cursore = new THREE.LineSegments(geometriaBordiCubo(), matCursore);
   cursore.frustumCulled = false;
@@ -147,6 +153,33 @@ function caricaPianeta(N, seed, nomeMappa) {
   controls.update();
 
   aggiornaPannello(tGen);
+}
+
+/**
+ * Gli otto spigoli del cubo, marcati.
+ *
+ * Sono i vertici di grado 3: lì si incontrano TRE celle invece di quattro e
+ * la griglia fa un mulinello. È l'unico difetto rimasto, vale 120° per
+ * vincolo topologico, e sono esattamente otto punti su tutto il pianeta —
+ * quindi conviene sapere dove sono, per metterci sopra qualcosa.
+ */
+function segnaSpigoli() {
+  const g = new THREE.BufferGeometry();
+  const pos = [];
+  const rad = world.R + world.maxK + 1;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    const d = new THREE.Vector3(sx, sy, sz).normalize().multiplyScalar(rad);
+    // una crocetta 3D, visibile da qualunque angolo
+    for (const a of [[6,0,0],[0,6,0],[0,0,6]]) {
+      pos.push(d.x - a[0], d.y - a[1], d.z - a[2], d.x + a[0], d.y + a[1], d.z + a[2]);
+    }
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const m = new THREE.LineBasicMaterial({ color: 0xff3b6e, depthTest: false, transparent: true, opacity: 0.95 });
+  const l = new THREE.LineSegments(g, m);
+  l.frustumCulled = false;
+  l.renderOrder = 5;
+  return l;
 }
 
 function ricostruisci() {
@@ -450,6 +483,7 @@ function costruisciUI() {
 
   $('semina').addEventListener('click', seminaProps);
   $('versione').textContent = VERSIONE;
+  $('spigoli').addEventListener('change', (e) => { spigoli.visible = e.target.checked; });
 
   $('ao').addEventListener('change', (e) => {
     matVoxel.userData.uniforms.uAO.value = e.target.checked ? 1 : 0;
