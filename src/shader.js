@@ -109,6 +109,12 @@ function uniformiBase(N, R) {
 
 // ------------------------------------------------------------ voxel
 
+// Nel materiale dei voxel N non è più un uniform ma un ATTRIBUTO d'istanza:
+// nel mondo a gusci convivono celle di livelli diversi (N, 2N, 4N…) nello
+// stesso draw call. `float uN;` globale viene riempito da aN in testa al
+// vertex shader, così tutto il GLSL condiviso resta identico.
+const BASE_ISTANZA = BASE.replace('uniform float uN;', 'attribute float aN;\nfloat uN;');
+
 /** Materiale delle facce dei voxel: Lambert standard, deformato nel vertex shader. */
 export function creaMaterialeVoxel(N, R) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -118,6 +124,7 @@ export function creaMaterialeVoxel(N, R) {
     uAO: { value: 1 },
     uVista: { value: 0 },   // 0 = normale, 1 = aspetto, 2 = angolo
   };
+  delete uniforms.uN;
   mat.userData.uniforms = uniforms;
 
   mat.onBeforeCompile = (shader) => {
@@ -134,7 +141,7 @@ export function creaMaterialeVoxel(N, R) {
         uniform float uAO;
         uniform float uVista;
         varying vec3 vGvxCol;
-        ${BASE}
+        ${BASE_ISTANZA}
         ${QUAD}
 
         // verde -> giallo -> rosso
@@ -144,6 +151,7 @@ export function creaMaterialeVoxel(N, R) {
                          : mix(vec3(0.92,0.78,0.18), vec3(0.86,0.17,0.14), (t - 0.5) * 2.0);
         }`)
       .replace('#include <beginnormal_vertex>', /* glsl */`
+        uN = aN;
         vec2 gvxC = aCell.yz + 0.5;
         vec3 gvxL, gvxNl; gvxQuad(aDir, position.xy, gvxL, gvxNl);
         gvxL *= 1.0 - uGap;

@@ -4,15 +4,18 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { World, BLOCKS } from './world.js';
 import { MondoCartesiano, disallineamentoMedio } from './cartesiano.js';
+import { MondoGusci } from './gusci.js';
 import { PROPS } from './props.js';
 import * as planet from './planet.js';
 import { cellFromWorld, faccaDIngresso, neighbor, impostaMappa, MAPPE, radiusForN } from './planet.js';
-import { costruisciGeometria, costruisciGeometriaCartesiana, costruisciProps } from './mesher.js';
+import {
+  costruisciGeometria, costruisciGeometriaCartesiana, costruisciGeometriaGusci, costruisciProps,
+} from './mesher.js';
 import {
   creaMaterialeVoxel, creaMaterialeCubo, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
 
-export const VERSIONE = 'v8 · 16-08-2026';
+export const VERSIONE = 'v9 · 16-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -79,8 +82,15 @@ let modo = 'costruisci';
 let gap = 0;
 let piega = 1;
 let vista = 0;
-let tipoMondo = 'sfera';   // sfera | cartesiano
+let tipoMondo = 'gusci';   // gusci | sfera | cartesiano
 const cart = () => tipoMondo === 'cartesiano';
+const gusci = () => tipoMondo === 'gusci';
+
+// Nel mondo a gusci la taglia scelta si traduce nel livello della banda.
+const TAGLIE_GUSCI = {
+  16: { m: 0 }, 32: { m: 1 }, 48: { m: 2 }, 64: { m: 3 },
+  96: { m: 2, alRaddoppio: true },
+};
 let bersaglio = null; // { hit, place }
 
 const raycaster = new THREE.Raycaster();
@@ -96,7 +106,9 @@ function caricaPianeta(N, seed, nomeMappa) {
   const t0 = performance.now();
   // Stesso raggio nei due casi, così il confronto è onesto: cambia solo
   // COME la griglia è disposta, non quanto è grande il pianeta.
-  world = cart() ? new MondoCartesiano(radiusForN(N), seed) : new World(N, seed);
+  world = cart() ? new MondoCartesiano(radiusForN(N), seed)
+    : gusci() ? new MondoGusci({ ...TAGLIE_GUSCI[N], seed })
+    : new World(N, seed);
   const tGen = performance.now() - t0;
 
   if (meshVoxel) { scene.remove(meshVoxel); meshVoxel.geometry.dispose(); }
@@ -108,7 +120,8 @@ function caricaPianeta(N, seed, nomeMappa) {
   if (alone) { scene.remove(alone); alone.geometry.dispose(); alone.material.dispose(); }
   if (cursore) { scene.remove(cursore); cursore.material.dispose(); }
 
-  matVoxel = cart() ? creaMaterialeCubo() : creaMaterialeVoxel(world.N, world.R);
+  matVoxel = cart() ? creaMaterialeCubo()
+    : creaMaterialeVoxel(world.N, world.uRShader ?? world.R);
   matVoxel.userData.uniforms.uGap.value = gap;
   matVoxel.userData.uniforms.uAO.value = $('ao').checked ? 1 : 0;
   if (!cart()) matVoxel.userData.uniforms.uVista.value = vista;
@@ -144,7 +157,7 @@ function caricaPianeta(N, seed, nomeMappa) {
   spigoli.visible = $('spigoli').checked && !cart();
   scene.add(spigoli);
 
-  matCursore = creaMaterialeCursore(world.N, world.R);
+  matCursore = creaMaterialeCursore(world.N, world.uRShader ?? world.R);
   cursore = new THREE.LineSegments(geometriaBordiCubo(), matCursore);
   cursore.frustumCulled = false;
   cursore.visible = false;
@@ -152,7 +165,7 @@ function caricaPianeta(N, seed, nomeMappa) {
 
   const d = world.R * 2.6;
   camera.position.set(d * 0.55, d * 0.5, d * 0.65);
-  controls.minDistance = world.R + world.maxK + 3;
+  controls.minDistance = world.R + Math.min(world.maxK, 12) + 3;
   controls.maxDistance = world.R * 9;
   controls.target.set(0, 0, 0);
   controls.update();
@@ -171,7 +184,7 @@ function caricaPianeta(N, seed, nomeMappa) {
 function segnaSpigoli() {
   const g = new THREE.BufferGeometry();
   const pos = [];
-  const rad = world.R + world.maxK + 1;
+  const rad = world.R + Math.min(world.maxK, 12) + 1;
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
     const d = new THREE.Vector3(sx, sy, sz).normalize().multiplyScalar(rad);
     // una crocetta 3D, visibile da qualunque angolo
@@ -188,7 +201,9 @@ function segnaSpigoli() {
 }
 
 function geometriaMondo() {
-  return cart() ? costruisciGeometriaCartesiana(world) : costruisciGeometria(world);
+  if (cart()) return costruisciGeometriaCartesiana(world);
+  if (gusci()) return costruisciGeometriaGusci(world);
+  return costruisciGeometria(world);
 }
 
 function ricostruisci() {
@@ -200,7 +215,7 @@ function ricostruisci() {
 }
 
 function ricostruisciProps() {
-  if (cart()) return;   // i prop passano dalla deformazione della sfera
+  if (cart() || gusci()) return;   // i prop restano al mondo sfera, per ora
   for (const p of PROPS) {
     const geo = costruisciProps(world, p.id);
     const vecchia = meshProps.get(p.id);
@@ -236,7 +251,49 @@ function contaProps() {
  * e resta valido qualunque deformazione si aggiunga in futuro.
  */
 function punta(clientX, clientY) {
-  return cart() ? puntaCartesiano(clientX, clientY) : puntaSfera(clientX, clientY);
+  if (cart()) return puntaCartesiano(clientX, clientY);
+  if (gusci()) return puntaGusci(clientX, clientY);
+  return puntaSfera(clientX, clientY);
+}
+
+/**
+ * Puntamento nel mondo a gusci. La marcia è la stessa; la differenza è che
+ * il livello (e quindi N) cambia col raggio, e la cella d'appoggio si trova
+ * per BISEZIONE fra l'ultimo campione vuoto e il primo pieno: converge sul
+ * punto d'ingresso vero, quindi funziona identica anche attraverso un
+ * raddoppio, dove "la cella accanto" cambia risoluzione.
+ */
+function puntaGusci(clientX, clientY) {
+  const raggio = preparaRaggio(clientX, clientY);
+  if (!raggio) return null;
+  const { o, d, t0, t1 } = raggio;
+  const cel = { face: 0, i: 0, j: 0, t: 0, m: 0 };
+  const pienaIn = (s) => {
+    const c = world.cellaDaMondo(o.x + d.x * s, o.y + d.y * s, o.z + d.z * s, cel);
+    return c ? world.solido(c.face, c.i, c.j, c.t) : true;
+  };
+  let prevS = -1;
+  for (let s = t0; s <= t1; s += 0.08) {
+    const c = world.cellaDaMondo(o.x + d.x * s, o.y + d.y * s, o.z + d.z * s, cel);
+    if (!c) break;
+    if (world.voxels.has(world.key(c.face, c.i, c.j, c.t)) || world.solido(c.face, c.i, c.j, c.t)) {
+      const colpita = world.voxels.has(world.key(c.face, c.i, c.j, c.t))
+        ? { face: c.face, i: c.i, j: c.j, t: c.t } : null;
+      if (prevS < 0) return { hit: colpita, place: null };
+      // bisezione: lo vuoto, hi pieno
+      let lo = prevS, hi = s;
+      for (let n = 0; n < 18; n++) {
+        const mid = (lo + hi) / 2;
+        if (pienaIn(mid)) hi = mid; else lo = mid;
+      }
+      const p = world.cellaDaMondo(o.x + d.x * lo, o.y + d.y * lo, o.z + d.z * lo, cel);
+      const place = p && !world.solido(p.face, p.i, p.j, p.t)
+        ? { face: p.face, i: p.i, j: p.j, t: p.t } : null;
+      return { hit: colpita, place };
+    }
+    prevS = s;
+  }
+  return null;
 }
 
 /** Nel reticolo cartesiano il puntamento è quello di sempre: floor(). */
@@ -341,6 +398,7 @@ function cellaBersaglio(rimuovi) {
   const p = bersaglio.place;
   if (!p) return null;
   if (cart()) return Math.hypot(p.x + 0.5, p.y + 0.5, p.z + 0.5) > world.R + world.maxK ? null : p;
+  if (gusci()) return p.t > world.maxT ? null : p;
   return p.k > world.maxK ? null : p;
 }
 
@@ -352,6 +410,11 @@ function aggiornaCursore() {
   if (cart()) {
     cursore.position.set(c.x + 0.5, c.y + 0.5, c.z + 0.5);
     cursore.scale.setScalar(1.04);
+  } else if (gusci()) {
+    cursore.position.set(0, 0, 0);
+    cursore.scale.setScalar(1);
+    matCursore.uniforms.uN.value = world.Ndi(c.t);
+    matCursore.uniforms.uCell.value.set(c.face, c.i, c.j, c.t);
   } else {
     cursore.position.set(0, 0, 0);
     cursore.scale.setScalar(1);
@@ -383,13 +446,15 @@ tela.addEventListener('pointerup', (e) => {
   bersaglio = punta(e.clientX, e.clientY);
   const rimuovi = e.shiftKey ? modo !== 'rimuovi' : modo === 'rimuovi';
 
-  const chiave = (c) => (cart() ? world.key(c.x, c.y, c.z) : world.key(c.face, c.i, c.j, c.k));
+  const chiave = (c) => cart() ? world.key(c.x, c.y, c.z)
+    : gusci() ? world.key(c.face, c.i, c.j, c.t)
+    : world.key(c.face, c.i, c.j, c.k);
 
   if (rimuovi) {
     // I prop stanno nella cella vuota sopra il terreno, cioè proprio dove
     // finirebbe un blocco nuovo: si tolgono prima loro, poi il voxel.
     const p = bersaglio && bersaglio.place;
-    if (p && !cart() && world.props.delete(chiave(p))) ricostruisci();
+    if (p && !cart() && !gusci() && world.props.delete(chiave(p))) ricostruisci();
     else {
       const c = cellaBersaglio(true);
       if (!c) return;
@@ -399,7 +464,7 @@ tela.addEventListener('pointerup', (e) => {
   } else {
     const c = cellaBersaglio(false);
     if (!c) return;
-    if (pennello.tipo === 'prop' && !cart()) {
+    if (pennello.tipo === 'prop' && !cart() && !gusci()) {
       world.props.set(chiave(c), { tipo: pennello.id, yaw: Math.random() * Math.PI * 2 });
     } else {
       world.voxels.set(chiave(c), pennello.tipo === 'prop' ? 1 : pennello.id);
@@ -416,7 +481,7 @@ tela.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /** Sparge vegetazione sul verde, per giudicare a colpo d'occhio. */
 function seminaProps() {
-  if (cart()) { avviso('I modelli 3D passano dalla deformazione della sfera: qui sono spenti.'); return; }
+  if (cart() || gusci()) { avviso('I modelli 3D arrivano dopo, qui: prima la griglia.'); return; }
   const N = world.N;
   const quanti = Math.round(6 * N * N * 0.012);
   const scelte = ['albero', 'albero', 'cespuglio', 'roccia'];
@@ -441,6 +506,22 @@ function seminaProps() {
 function colonnaDiProva() {
   const c = cellaBersaglio(false) || cellaBersaglio(true);
   if (!c) { avviso('Punta prima un punto del pianeta.'); return; }
+  if (gusci()) {
+    // Sale riempiendo TUTTI i discendenti della colonna: al guscio di
+    // raddoppio il blocco prosegue come 2×2 blocchi più fini — la torre
+    // resta della stessa larghezza fisica, per sempre.
+    const m0 = world.livelloDi(c.t);
+    for (let t = c.t; t <= world.maxT; t++) {
+      const dm = Math.min(world.livelloDi(t) - m0, 2);
+      const sc = 1 << dm;
+      for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) {
+        world.voxels.set(world.key(c.face, c.i * sc + a, c.j * sc + b, t),
+          (t - c.t) % 2 === 0 ? 8 : 10);
+      }
+    }
+    ricostruisci();
+    return;
+  }
   if (cart()) {
     // Nel reticolo cartesiano "su" non è un asse: la colonna sale verso
     // l'esterno e viene per forza una scala. È esattamente il costo di
@@ -475,6 +556,7 @@ function avviso(t) {
 
 function aggiornaPannello(tGen) {
   if (cart()) return pannelloCartesiano(tGen);
+  if (gusci()) return pannelloGusci(tGen);
   const s = world.stats();
   $('vN').textContent = s.N;
   $('vR').textContent = s.R.toFixed(1);
@@ -487,6 +569,22 @@ function aggiornaPannello(tGen) {
   $('vSvas').textContent = `+${pct(s.svasaturaTotale)}`;
   $('vDisall').textContent = '0° (griglia allineata)';
   $('vDist').className = s.distorsionePerBlocco > 0.045 ? 'val alto' : 'val';
+  if (tGen != null) $('vGen').textContent = `${tGen.toFixed(0)} ms`;
+}
+
+function pannelloGusci(tGen) {
+  const s = world.stats();
+  const facce = meshVoxel?.geometry.userData.count ?? 0;
+  $('vN').textContent = `${s.N} (livello ${s.m})`;
+  $('vR').textContent = s.R.toFixed(1);
+  $('vCelle').textContent = (6 * s.N * s.N).toLocaleString('it-IT') + ' al suolo';
+  $('vVoxel').textContent = `${facce.toLocaleString('it-IT')} (${(facce * 2).toLocaleString('it-IT')} △)`;
+  $('vProps').textContent = '— (dopo)';
+  $('vAltezza').textContent = `${s.maxK} strati`;
+  $('vDist').textContent = `cella ${s.larghezzaMin.toFixed(2)}–${s.larghezzaMax.toFixed(2)}`;
+  $('vDist').className = 'val';
+  $('vSvas').textContent = `si divide in 4 fra +${s.alRaddoppio} strati`;
+  $('vDisall').textContent = '0° (radiale)';
   if (tGen != null) $('vGen').textContent = `${tGen.toFixed(0)} ms`;
 }
 
@@ -526,18 +624,37 @@ function costruisciUI() {
   selT.addEventListener('change', ricarica);
   selM.addEventListener('change', ricarica);
 
+  const NOTE_TIPO = {
+    gusci: 'La griglia RADDOPPIA con il raggio: quando una cella diventa larga 2, si divide '
+      + 'in 2×2. Larghezza sempre fra ~0.6 e ~2, torri di larghezza costante per sempre, '
+      + 'giunzioni su gusci interi quasi tutti sottoterra: la distorsione sta verso il '
+      + 'centro e si attenua salendo.',
+    sfera: 'Cubed sphere a N fisso: la griglia segue la gravità ovunque, ma le celle si '
+      + 'allargano salendo (svasatura illimitata) e restano gli otto mulinelli.',
+    cartesiano: 'Reticolo cartesiano: ogni voxel è un cubo perfetto, distorsione zero. Il '
+      + 'prezzo è l\'allineamento: la gravità punta al centro ma le facce restano parallele '
+      + 'agli assi, e la superficie diventa una scalinata.',
+  };
+  const ETICHETTE_GUSCI = {
+    16: 'Luna — r≈13', 32: 'Piccolo — r≈25', 48: 'Medio — r≈50',
+    64: 'Grande — r≈100 (pesante)', 96: 'Al raddoppio — r≈77, torri che si dividono',
+  };
+  const etichetteTaglia = () => {
+    for (const o of selT.options) {
+      const t = TAGLIE.find((x) => x.N === +o.value);
+      o.textContent = gusci() ? ETICHETTE_GUSCI[+o.value] : `${t.nome} — N=${t.N}`;
+    }
+  };
+  etichetteTaglia();
+
   $('tipo').addEventListener('change', (e) => {
     tipoMondo = e.target.value;
-    // mappatura e viste della distorsione descrivono solo il cubed sphere
-    for (const id of ['mappa', 'vista']) $(id).disabled = cart();
-    $('notaTipo').textContent = cart()
-      ? 'Reticolo cartesiano: ogni voxel è un cubo perfetto, distorsione zero. '
-        + 'Il prezzo è l\'allineamento — le facce restano parallele agli assi mentre '
-        + 'la gravità punta al centro, quindi la superficie diventa una scalinata. '
-        + 'I modelli 3D qui sono spenti.'
-      : 'Cubed sphere: la griglia segue la gravità ovunque, e paga con gli otto '
-        + 'mulinelli agli spigoli del cubo.';
+    // la scelta della mappatura riguarda solo i mondi sferici a griglia
+    $('mappa').disabled = cart() || gusci();
+    $('vista').disabled = cart();
+    $('notaTipo').textContent = NOTE_TIPO[tipoMondo];
     if (cart()) { $('vista').value = '0'; vista = 0; $('legenda').style.display = 'none'; }
+    etichetteTaglia();
     ricarica();
   });
 
@@ -660,6 +777,7 @@ addEventListener('error', (e) => {
 });
 
 costruisciUI();
+$('mappa').disabled = true;   // il mondo a gusci usa sempre la conforme
 ridimensiona();
 caricaPianeta(48, 1337, 'conforme');
 loop();
