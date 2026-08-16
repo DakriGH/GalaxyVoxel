@@ -67,6 +67,37 @@ quanto può cambiare da una all'altra.
 La voce **Vista → Distorsione** colora il pianeta per rettangolarità o per sbieco: con la conforme
 il 98% della superficie visibile è verde, con sinh il 74%.
 
+### 1b. E però: sullo schermo non cambia quasi niente
+
+Questa è la misura che avrei dovuto fare per prima, e non l'ho fatta per tre versioni di seguito.
+Tutti i numeri qui sopra descrivono la cella **sulla sfera**. Quello che arriva all'occhio è la
+cella **proiettata sullo schermo**, e sono due cose diverse:
+
+| mappatura | sbieco sulla sfera | sbieco **sullo schermo** (pesato sull'area in pixel) |
+|---|---|---|
+| tangente | 8.1° | **25.8°** |
+| sinh | 8.2° | **25.7°** |
+| conforme | **0.9°** | **25.7°** |
+
+Nove volte meglio sulla sfera, **zero sullo schermo**. Il termine che domina è la **prospettiva**:
+un quadrato perfetto inclinato di 60° rispetto alla camera si proietta comunque in un
+parallelogramma, e su una sfera vista da fuori la superficie si inclina progressivamente fino a
+90° al bordo del disco. Nella vista orbitale solo il 32% della superficie visibile è inquadrata
+quasi di faccia; il resto la si guarda di striscio.
+
+Non è un problema della sfera né della griglia: è la stessa cosa che succede in un mondo piatto
+alla Minecraft guardato dall'alto. Anzi, **avvicinare la camera peggiora**: da un'inquadratura alla
+Galaxy, appena sopra il suolo, lo sbieco a schermo sale a 32–44°, perché si guarda il terreno di
+striscio fino all'orizzonte.
+
+**Vista → Prospettiva** colora la superficie per quanto la si guarda di striscio. Confrontare quella
+vista con le zone che sembrano storte è il modo per capire, in cinque secondi, se quello che si sta
+guardando è geometria o prospettiva.
+
+Morale, e vale oltre questo progetto: **misurare nello spazio in cui si guarda**. La geometria della
+griglia era una parte piccola del problema percepito, e ottimizzarla — pur essendo giusto in sé —
+non poteva cambiare quello che si vede.
+
 ### 2. Distorsione radiale → accettata e legata alla taglia
 
 Una cella larga `w` al suolo è larga `w·r/R` a raggio `r`: una torre svasa salendo. Non si elimina.
@@ -149,6 +180,10 @@ tools/ottimizza-mappa.mjs  cerca i coefficienti della mappatura conforme (Nelder
 - **L'adiacenza fra facce del cubo non usa una tabella dei 24 casi.** Si esce in coordinate cubo lineari,
   si riclassifica l'asse dominante e si rientra. `test/planet.test.mjs` verifica che il vicinato sia
   simmetrico su tutti i bordi.
+- **Misurare nello spazio in cui si guarda.** Per tre versioni ho misurato la cella sulla sfera e
+  concluso ogni volta che il risultato sarebbe migliorato: sullo schermo non è cambiato niente,
+  perché la prospettiva contribuisce 25° di sbieco contro i 0.9° della geometria. La griglia ora è
+  quasi perfetta — ma era la parte piccola del problema percepito.
 - **«Distorsione» non è una cosa sola**, e le prime due versioni hanno ottimizzato la colonna
   sbagliata: prima la dimensione (tangente), poi il rapporto fra i lati (sinh). Quella che si vede
   davvero è la **forma**, e la misura che la riassume è la dilatazione quasi-conforme. Nessuna
@@ -208,5 +243,7 @@ Da console è esposto `window.gvx` per frugare nello stato.
 
 - Personaggio a terra con gravità verso il centro (camera alla Galaxy — è la parte difficile, va fatta bene)
 - Chunk `16×16` in spazio-pianeta, uguali su ogni taglia, per non rifare tutto il buffer a ogni blocco
-- Texture atlas al posto dei colori piatti
+- Texture atlas al posto dei colori piatti — è la leva vera rimasta sull'aspetto: con i colori
+  piatti l'occhio legge un reticolo e ne giudica le celle una per una, con una texture legge una
+  superficie
 - Impronta reale dei prop: oggi ne occupano una cella sola, quindi si possono sovrapporre

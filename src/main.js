@@ -4,11 +4,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { World, BLOCKS } from './world.js';
 import { PROPS } from './props.js';
+import * as planet from './planet.js';
 import { cellFromWorld, faccaDIngresso, neighbor, impostaMappa, MAPPE } from './planet.js';
 import { costruisciGeometria, costruisciProps } from './mesher.js';
 import {
   creaMaterialeVoxel, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
+
+export const VERSIONE = 'v5 · 16-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -395,9 +398,13 @@ function costruisciUI() {
     vista = +e.target.value;
     matVoxel.userData.uniforms.uVista.value = vista;
     $('legenda').style.display = e.target.value === '0' ? 'none' : 'block';
-    $('legendaTxt').textContent = e.target.value === '1'
-      ? 'verde = quadrata · rosso = rettangolare 1.45:1 o peggio'
-      : 'verde = angolo retto · rosso = 120°, il rombo agli spigoli del cubo';
+    $('legendaTxt').textContent = {
+      1: 'verde = quadrata · rosso = rettangolare 1.45:1 o peggio',
+      2: 'verde = angolo retto · rosso = 120°, il rombo agli spigoli del cubo',
+      3: 'verde = la guardi in faccia · rosso = di striscio. Confronta con le zone '
+        + 'che ti sembrano storte: se coincidono, è prospettiva e non la griglia.',
+    }[e.target.value] || '';
+    $('legendaNota').style.display = e.target.value === '3' ? 'none' : 'inline';
   });
 
   const tav = $('tavolozza'), tavP = $('tavolozzaProps');
@@ -442,6 +449,7 @@ function costruisciUI() {
   });
 
   $('semina').addEventListener('click', seminaProps);
+  $('versione').textContent = VERSIONE;
 
   $('ao').addEventListener('change', (e) => {
     matVoxel.userData.uniforms.uAO.value = e.target.checked ? 1 : 0;
@@ -506,7 +514,7 @@ loop();
 // Gancio di ispezione: comodo dalla console del browser per frugare nello
 // stato senza ricompilare niente.
 window.gvx = {
-  THREE, renderer, scene, camera, controls, caricaPianeta, punta,
+  THREE, renderer, scene, camera, controls, caricaPianeta, punta, planet,
   get world() { return world; },
   get mesh() { return meshVoxel; },
   disegna() { renderer.render(scene, camera); },

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GalaxyVoxel — sandbox di cubi su pianeti sferici</title>
 <meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, con cubed sphere e deformazione nel vertex shader.">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%235aa84f'/><rect x='13' y='1' width='6' height='6' fill='%23d6503c'/></svg>">
 </head>
 <body>
@@ -14,7 +14,7 @@
 
 <div id="pannello">
   <header>
-    <h1>GalaxyVoxel</h1>
+    <h1>GalaxyVoxel</h1><span id="versione"></span>
     <button id="piega" title="Mostra/nascondi pannello">×</button>
   </header>
 
@@ -38,12 +38,13 @@
         <option value="0">Normale</option>
         <option value="1">Distorsione: celle rettangolari</option>
         <option value="2">Distorsione: celle sbieche</option>
+        <option value="3">Prospettiva: quanto la guardi di striscio</option>
       </select>
       <p class="nota" id="legenda" style="display:none">
         <span id="legendaTxt"></span><br>
-        Le zone rosse dello <i>sbieco</i> sono gli otto spigoli del cubo: lì si incontrano
+        <span id="legendaNota">Le zone rosse dello <i>sbieco</i> sono gli otto spigoli del cubo: lì si incontrano
         <b>tre</b> celle invece di quattro, quindi 360°/3 = 120°. Nessuna griglia a
-        quadrilateri su una sfera può evitarli — si può solo scegliere dove metterli.
+        quadrilateri su una sfera può evitarli — si può solo scegliere dove metterli.</span>
       </p>
     </section>
 
@@ -123,6 +124,6 @@
   }
 }
 </script>
-<script type="module" src="src/main.js?v=4"></script>
+<script type="module" src="src/main.js?v=5"></script>
 </body>
 </html>

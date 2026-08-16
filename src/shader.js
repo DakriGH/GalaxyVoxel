@@ -167,9 +167,18 @@ export function creaMaterialeVoxel(N, R) {
                           - gvxDir(aCell.x, gvxC - vec2(0.5, 0.0))) * uR;
           float lv = length(gvxDir(aCell.x, gvxC + vec2(0.0, 0.5))
                           - gvxDir(aCell.x, gvxC - vec2(0.0, 0.5))) * uR;
-          float t = uVista < 1.5
-            ? (max(lu / lv, lv / lu) - 1.0) / 0.45                                  // rettangolarità
-            : (degrees(acos(clamp(dot(gvxT, gvxB), -1.0, 1.0))) - 90.0) / 30.0;     // sbieco
+          float t;
+          if (uVista < 1.5) {
+            t = (max(lu / lv, lv / lu) - 1.0) / 0.45;                               // rettangolarità
+          } else if (uVista < 2.5) {
+            t = (degrees(acos(clamp(dot(gvxT, gvxB), -1.0, 1.0))) - 90.0) / 30.0;    // sbieco
+          } else {
+            // Quanto di striscio stai guardando questa faccia. È il termine
+            // che domina lo sbieco CHE SI VEDE, e non dipende dalla
+            // mappatura: un quadrato perfetto inclinato di 60° si proietta
+            // comunque in un parallelogramma.
+            t = 1.0 - abs(dot(normalize(objectNormal), normalize(cameraPosition - transformed)));
+          }
           vGvxCol = gvxRampa(t) * (0.55 + 0.45 * aOmbra);
         }
       `);

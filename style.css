@@ -43,6 +43,8 @@ html, body {
 }
 #pannello h1::before { content: "◍ "; color: var(--acc); }
 
+#versione { font-size: 10px; color: var(--tenue); margin-left: 7px; letter-spacing: 0.4px; }
+
 #piega {
   width: 26px; height: 26px; padding: 0; line-height: 1;
   background: transparent; border: 1px solid var(--bordo); border-radius: 7px;
