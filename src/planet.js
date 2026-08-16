@@ -14,6 +14,45 @@
 // Da cui  N = R * π/2, invertito in  R = 2N/π.
 
 const PI_4 = Math.PI / 4;
+const K_SINH = Math.asinh(1);   // 0.881374 — così sinh(K·1) = 1
+
+/**
+ * Le due mappature disponibili. Entrambe sono deformazioni SEPARATE sui due
+ * assi, quindi nessuna delle due tocca l'angolo fra i lati della cella:
+ * quello dipende solo dalla proiezione gnomonica e vale 120° agli otto
+ * spigoli del cubo, dove si incontrano TRE celle invece di quattro. È un
+ * vincolo topologico, non un difetto da correggere.
+ *
+ * Quello che cambia è il RAPPORTO fra i due lati:
+ *   tangente — rende uniforme il passo lungo i meridiani della faccia, ma
+ *              lascia celle rettangolari fino a 1.41:1 su metà superficie
+ *   sinh     — rende i due lati uguali OVUNQUE, al prezzo di una variazione
+ *              di dimensione un po' più ampia (0.67 invece di 0.71)
+ * Per dei voxel vince sinh: una cella che rimpicciolisce piano non si nota,
+ * una rettangolare sì.
+ */
+export const MAPPE = {
+  tangente: {
+    etichetta: 'Tangente — passo uniforme',
+    f: (u) => Math.tan(u * PI_4),
+    inv: (x) => Math.atan(x) / PI_4,
+    fattoreR: 2 / Math.PI,      // 0.6366
+  },
+  sinh: {
+    etichetta: 'Sinh — celle quadrate',
+    f: (u) => Math.sinh(K_SINH * u),
+    inv: (x) => Math.asinh(x) / K_SINH,
+    fattoreR: 1 / (2 * K_SINH), // 0.5673
+  },
+};
+
+let mappaAttiva = 'sinh';
+export function impostaMappa(nome) {
+  if (MAPPE[nome]) mappaAttiva = nome;
+}
+export function mappa() {
+  return mappaAttiva;
+}
 
 // Basi ortonormali delle sei facce: (right, up, normal), tutte destrorse
 // (right × up === normal), così il winding dei triangoli resta coerente.
@@ -31,19 +70,15 @@ const AXIS_FACE = [[0, 1], [2, 3], [4, 5]];
 
 /** Raggio del pianeta ricavato dal numero di celle per lato di faccia. */
 export function radiusForN(N) {
-  return (2 * N) / Math.PI;
+  return N * MAPPE[mappaAttiva].fattoreR;
 }
 
-/**
- * Tangent warp: raddrizza la griglia del cubo prima di proiettarla.
- * Porta la variazione di area fra centro e angolo di faccia da ~1.4:1 a
- * ~1.15:1 — cioè da "si vede" a "invisibile".
- */
+/** Raddrizza la griglia del cubo prima di proiettarla sulla sfera. */
 export function warp(x) {
-  return Math.tan(x * PI_4);
+  return MAPPE[mappaAttiva].f(x);
 }
 export function unwarp(x) {
-  return Math.atan(x) / PI_4;
+  return MAPPE[mappaAttiva].inv(x);
 }
 
 /** Direzione unitaria dal centro del pianeta, date coordinate di faccia u,v ∈ [-1,1]. */

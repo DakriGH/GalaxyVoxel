@@ -132,6 +132,13 @@ input[type="range"] { width: 100%; accent-color: var(--acc); }
 }
 #avviso.mostra { opacity: 1; transform: translate(-50%, 0); }
 
+#crash {
+  display: none; position: fixed; inset: auto 16px 16px 16px; z-index: 10;
+  margin: 0; padding: 14px 16px; max-height: 40vh; overflow: auto;
+  background: #2a1418; border: 1px solid #8a3b45; border-radius: 10px;
+  color: #ffd8dc; font-size: 12px; white-space: pre-wrap;
+}
+
 @media (max-width: 640px) {
   #pannello { width: calc(100vw - 20px); top: 10px; left: 10px; max-height: 56vh; }
   #tavolozza { grid-template-columns: repeat(10, 1fr); }

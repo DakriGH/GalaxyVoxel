@@ -9,7 +9,7 @@
 // pianeta non costa niente, e nemmeno le sue cinque facce nascoste.
 
 import * as THREE from 'three';
-import { FACES } from './planet.js';
+import { FACES, mappa } from './planet.js';
 
 // Le sei facce del voxel, in coordinate locali destrorse (x = tangente u,
 // y = radiale, z = -bitangente). Vedi la nota sulla MANO più sotto.
@@ -27,9 +27,18 @@ export const DIR = [
 const BASE = /* glsl */`
   uniform float uN;
   uniform float uR;
+  uniform float uMappa;   // 0 = tangente, 1 = sinh
   uniform vec3  uFaceR[6];
   uniform vec3  uFaceU[6];
   uniform vec3  uFaceN[6];
+
+  // La gemella di MAPPE in planet.js: se le due divergono, il puntamento
+  // smette di corrispondere a quello che si vede.
+  vec2 gvxWarp(vec2 uv) {
+    if (uMappa < 0.5) return tan(uv * 0.78539816339);
+    vec2 e = exp(uv * 0.88137358702);
+    return 0.5 * (e - 1.0 / e);
+  }
 
   // Indici COSTANTI: l'accesso dinamico a un array di uniform non è
   // garantito in GLSL ES 1.00 e su qualche GPU compila e disegna storto.
@@ -45,8 +54,7 @@ const BASE = /* glsl */`
   // g = coordinate di griglia continue sulla faccia, in [0, N]
   vec3 gvxDir(float f, vec2 g) {
     vec3 br, bu, bn; gvxBase(f, br, bu, bn);
-    vec2 uv = 2.0 * g / uN - 1.0;
-    vec2 w  = tan(uv * 0.78539816339);      // tangent warp
+    vec2 w = gvxWarp(2.0 * g / uN - 1.0);
     return normalize(bn + w.x * br + w.y * bu);
   }
 
@@ -79,6 +87,7 @@ function uniformiBase(N, R) {
   return {
     uN: { value: N },
     uR: { value: R },
+    uMappa: { value: mappa() === 'sinh' ? 1 : 0 },
     uFaceR: { value: FACES.map((f) => new THREE.Vector3(...f.r)) },
     uFaceU: { value: FACES.map((f) => new THREE.Vector3(...f.u)) },
     uFaceN: { value: FACES.map((f) => new THREE.Vector3(...f.n)) },
@@ -90,7 +99,12 @@ function uniformiBase(N, R) {
 /** Materiale delle facce dei voxel: Lambert standard, deformato nel vertex shader. */
 export function creaMaterialeVoxel(N, R) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const uniforms = { ...uniformiBase(N, R), uGap: { value: 0 }, uAO: { value: 1 } };
+  const uniforms = {
+    ...uniformiBase(N, R),
+    uGap: { value: 0 },
+    uAO: { value: 1 },
+    uVista: { value: 0 },   // 0 = normale, 1 = aspetto, 2 = angolo
+  };
   mat.userData.uniforms = uniforms;
 
   mat.onBeforeCompile = (shader) => {
@@ -105,9 +119,17 @@ export function creaMaterialeVoxel(N, R) {
         attribute float aOmbra;
         uniform float uGap;
         uniform float uAO;
+        uniform float uVista;
         varying vec3 vGvxCol;
         ${BASE}
-        ${QUAD}`)
+        ${QUAD}
+
+        // verde -> giallo -> rosso
+        vec3 gvxRampa(float t) {
+          t = clamp(t, 0.0, 1.0);
+          return t < 0.5 ? mix(vec3(0.13,0.58,0.28), vec3(0.92,0.78,0.18), t * 2.0)
+                         : mix(vec3(0.92,0.78,0.18), vec3(0.86,0.17,0.14), (t - 0.5) * 2.0);
+        }`)
       .replace('#include <beginnormal_vertex>', /* glsl */`
         vec2 gvxC = aCell.yz + 0.5;
         vec3 gvxL, gvxNl; gvxQuad(aDir, position.xy, gvxL, gvxNl);
@@ -125,6 +147,18 @@ export function creaMaterialeVoxel(N, R) {
           ? (position.y < 0.0 ? aOcc.x : aOcc.w)
           : (position.y < 0.0 ? aOcc.y : aOcc.z);
         vGvxCol = aColor * aOmbra * mix(1.0, occ, uAO);
+
+        if (uVista > 0.5) {
+          // lati reali della cella, in unità voxel
+          float lu = length(gvxDir(aCell.x, gvxC + vec2(0.5, 0.0))
+                          - gvxDir(aCell.x, gvxC - vec2(0.5, 0.0))) * uR;
+          float lv = length(gvxDir(aCell.x, gvxC + vec2(0.0, 0.5))
+                          - gvxDir(aCell.x, gvxC - vec2(0.0, 0.5))) * uR;
+          float t = uVista < 1.5
+            ? (max(lu / lv, lv / lu) - 1.0) / 0.45                                  // rettangolarità
+            : (degrees(acos(clamp(dot(gvxT, gvxB), -1.0, 1.0))) - 90.0) / 30.0;     // sbieco
+          vGvxCol = gvxRampa(t) * (0.55 + 0.45 * aOmbra);
+        }
       `);
 
     shader.fragmentShader = shader.fragmentShader

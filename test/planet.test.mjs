@@ -4,21 +4,30 @@
 // se sbaglia, il mondo sembra a posto ma i voxel sulle cuciture risultano
 // sempre "esposti" e ci si costruisce sopra nel punto sbagliato.
 
-import { cellFromWorld, cellCenter, neighbor, radiusForN, warp, unwarp } from '../src/planet.js';
+import {
+  cellFromWorld, cellCenter, neighbor, radiusForN, warp, unwarp, impostaMappa, MAPPE,
+} from '../src/planet.js';
 
 let falliti = 0;
 const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++; } };
 
+// Ogni verifica va rifatta su OGNI mappatura: il warp entra sia nella
+// proiezione sia nella sua inversa, e un errore di segno passerebbe
+// inosservato su una sola delle due.
+const MAPPATURE = Object.keys(MAPPE);
+const perOgniMappa = (fn) => { for (const m of MAPPATURE) { impostaMappa(m); fn(m); } };
+
 // ---------------------------------------------------------------- warp
-{
+perOgniMappa((m) => {
   for (const x of [-1, -0.5, 0, 0.37, 1]) {
-    ok(Math.abs(unwarp(warp(x)) - x) < 1e-12, `warp/unwarp non invertono in ${x}`);
+    ok(Math.abs(unwarp(warp(x)) - x) < 1e-12, `${m}: warp/unwarp non invertono in ${x}`);
   }
-  console.log('warp ↔ unwarp: ok');
-}
+  ok(Math.abs(warp(1) - 1) < 1e-12, `${m}: warp(1) deve valere 1, vale ${warp(1)}`);
+  console.log(`warp ↔ unwarp (${m}): ok`);
+});
 
 // -------------------------------------------------- andata/ritorno cella
-{
+perOgniMappa((m) => {
   for (const N of [16, 48, 96]) {
     const R = radiusForN(N);
     let errori = 0;
@@ -32,15 +41,15 @@ const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++;
         if (c.face !== face || c.i !== i || c.j !== j || c.k !== k) errori++;
       }
     }
-    ok(errori === 0, `N=${N}: ${errori} celle non tornano dopo il giro mondo→cella`);
+    ok(errori === 0, `${m} N=${N}: ${errori} celle non tornano dopo il giro mondo→cella`);
   }
-  console.log('cella → mondo → cella: ok');
-}
+  console.log(`cella → mondo → cella (${m}): ok`);
+});
 
 // ---------------------------------------------------- vicini: simmetria
 // Se B è il vicino destro di A, allora A deve stare fra i vicini di B.
 // Vale anche a cavallo dei bordi, dove la direzione può ruotare.
-{
+perOgniMappa((m) => {
   for (const N of [16, 48]) {
     let errori = 0, bordi = 0;
     const passi = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -59,11 +68,11 @@ const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++;
         }
       }
     }
-    ok(errori === 0, `N=${N}: ${errori} vicinati non simmetrici`);
-    ok(bordi > 0, `N=${N}: nessun attraversamento di bordo — il test non prova niente`);
+    ok(errori === 0, `${m} N=${N}: ${errori} vicinati non simmetrici`);
+    ok(bordi > 0, `${m} N=${N}: nessun attraversamento di bordo — il test non prova niente`);
   }
-  console.log('vicini simmetrici, bordi inclusi: ok');
-}
+  console.log(`vicini simmetrici, bordi inclusi (${m}): ok`);
+});
 
 // ------------------------------------------- vicini: sempre contigui
 // Il centro del vicino non può distare più di ~1.6 voxel: se la logica dei
@@ -89,13 +98,13 @@ const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++;
 
 // -------------------------------------- l'invariante: il voxel misura 1
 //
-// Il lato vale esattamente 1 al centro di ogni faccia e cala fino a ~0.72
-// a metà dei bordi: è la distorsione residua del cubed sphere equiangolare
-// (senza tangent warp il rapporto di area sarebbe 5.2:1, con il warp è
-// 1.41:1). Non è eliminabile con una mappatura 1-D e a schermo non si
-// vede, perché il gradiente fra celle vicine resta sotto l'1%.
-{
-  console.log('\n  N      R    lato voxel     estremi   salto max fra celle vicine');
+// Il lato vale 1 al centro di ogni faccia e cala verso i bordi: è la
+// distorsione residua del cubed sphere. Quello che conta però è l'ASPETTO,
+// cioè quanto la cella è rettangolare, perché una dimensione che cala piano
+// non si vede mentre un mattone sì. Con la tangente l'aspetto arriva a
+// 1.38, con sinh resta 1.00. Per il dettaglio: test/distorsione.test.mjs.
+perOgniMappa((m) => {
+  console.log(`\n[${m}]  N      R    lato voxel   aspetto max   salto fra celle vicine`);
   for (const N of [16, 32, 48, 64, 96]) {
     const R = radiusForN(N);
     // k = -0.5 mette il campione al RAGGIO R, cioè alla base dello strato 0:
@@ -107,27 +116,42 @@ const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++;
       const p = cellCenter(b.face, b.i, b.j, -0.5, N, R);
       return Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]);
     };
-    let min = Infinity, max = 0, salto = 0;
+    const latoV = (f, i, j) => {
+      const a = cellCenter(f, i, j, -0.5, N, R);
+      const b = neighbor(f, i, j, 0, 1, N, {});
+      const p = cellCenter(b.face, b.i, b.j, -0.5, N, R);
+      return Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]);
+    };
+    let min = Infinity, max = 0, salto = 0, asp = 1;
     for (let face = 0; face < 6; face++) {
       for (let i = 1; i < N - 2; i++) {
         for (let j = 1; j < N - 2; j++) {
-          const d = lato(face, i, j);
+          const d = lato(face, i, j), dv = latoV(face, i, j);
           min = Math.min(min, d); max = Math.max(max, d);
+          asp = Math.max(asp, d / dv, dv / d);
           const e = lato(face, i + 1, j);
           salto = Math.max(salto, Math.max(d / e, e / d) - 1);
         }
       }
     }
-    ok(max <= 1.0001, `N=${N}: lato massimo ${max.toFixed(3)} > 1 — R non è tarato su N`);
-    ok(min > 0.71, `N=${N}: lato minimo ${min.toFixed(3)} — il tangent warp non sta lavorando`);
+    ok(max <= 1.0001, `${m} N=${N}: lato massimo ${max.toFixed(3)} > 1 — R non è tarato su N`);
+    ok(min > 0.63, `${m} N=${N}: lato minimo ${min.toFixed(3)}, troppo`);
     // il salto cala come 1/N: su un pianeta grande è sotto l'1%
-    ok(salto < 1.1 / N, `N=${N}: salto ${(salto * 100).toFixed(2)}% fra celle adiacenti: si vedrebbe`);
-    console.log(`${String(N).padStart(3)} ${R.toFixed(1).padStart(6)}   ${min.toFixed(3)}–${max.toFixed(3)}   ${((max / min - 1) * 100).toFixed(0)}%        ${(salto * 100).toFixed(2)}%`);
+    ok(salto < 1.3 / N, `${m} N=${N}: salto ${(salto * 100).toFixed(2)}% fra celle adiacenti: si vedrebbe`);
+    // Con sinh l'aspetto è 1.000 esatto: quel che resta è errore di misura,
+    // perché la distanza fra due CENTRI media le larghezze di due celle
+    // diverse. Ecco perché la soglia è legata al gradiente e non è fissa.
+    if (m === 'sinh') {
+      ok(asp < 1 + 1.5 * salto,
+        `sinh N=${N}: aspetto ${asp.toFixed(3)} oltre il margine di misura — le celle dovrebbero essere quadrate`);
+    }
+    console.log(`     ${String(N).padStart(3)} ${R.toFixed(1).padStart(6)}   ${min.toFixed(3)}–${max.toFixed(3)}      ${asp.toFixed(2)}          ${(salto * 100).toFixed(2)}%`);
   }
-}
+});
 
 // --------------------------------- la svasatura verticale, per confronto
 {
+  impostaMappa('sinh');
   console.log('\n  N      R   altezza max   svasatura in cima   per blocco');
   for (const N of [16, 32, 48, 64, 96]) {
     const R = radiusForN(N);

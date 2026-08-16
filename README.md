@@ -13,16 +13,43 @@ Nessuna compilazione, nessuna dipendenza da installare: è HTML + moduli ES, thr
 Su una sfera non puoi avere insieme (a) una griglia regolare, (b) celle tutte uguali e (c) colonne che salgono
 senza cambiare dimensione. Sono due distorsioni **indipendenti**, e vanno risolte separatamente.
 
-### 1. Distorsione orizzontale → cubed sphere con tangent warp
+### 1. Distorsione orizzontale → cubed sphere, e va scomposta in tre
 
 Sei facce di un cubo suddivise `N×N` e proiettate sulla sfera. Topologia regolare ovunque, nessun polo
-degenere. Il *tangent warp* (`u' = tan(u·π/4)`) porta il rapporto di area fra la cella più grande e la
-più piccola da **5.2:1 a 1.41:1**.
+degenere. Ma «distorsione» sono **tre cose diverse**, che si vedono in modo molto diverso e vanno
+misurate separate — `node test/distorsione.test.mjs` le stampa tutte:
 
-Non è zero, ed è onesto dirlo: il lato del voxel vale **1.000 al centro di ogni faccia e cala a ~0.72**
-a metà dei bordi. Quello che rende la cosa invisibile non è il valore assoluto ma il **gradiente**: fra
-due celle adiacenti la differenza è `≈ 1.1/N`, cioè sotto l'1% su un pianeta grande. L'occhio vede i
-salti, non le derive lente.
+| | cos'è | si vede? | si può togliere? |
+|---|---|---|---|
+| **dimensione** | la cella rimpicciolisce verso i bordi di faccia | **no**: il gradiente fra celle adiacenti è `≈1.3/N`, sotto l'1% su un pianeta grande. L'occhio vede i salti, non le derive lente | no, e non serve |
+| **aspetto** | la cella diventa rettangolare | **sì, moltissimo**: un mattone si riconosce subito | **sì** ← |
+| **sbieco** | la cella diventa un rombo | sì, ma solo in otto zone | **no**, è topologia |
+
+Il **tangent warp** (`tan(u·π/4)`) rende uniforme il passo lungo i meridiani, ma lascia celle
+rettangolari fino a **1.41:1 su metà della superficie**. È la cosa più visibile delle tre ed era il
+difetto più grosso delle prime versioni.
+
+Il **warp sinh** (`sinh(u·asinh 1)`) la elimina del tutto:
+
+| mappatura | lato voxel | aspetto max | superficie rettangolare | angolo max | superficie sbieca |
+|---|---|---|---|---|---|
+| gnomonica pura | 0.47–1.00 | 1.41 | 54% | 120° | 33% |
+| tangente | 0.71–1.00 | 1.41 | 49% | 120° | 28% |
+| **sinh** (usata) | 0.67–1.00 | **1.00** | **0%** | 120° | 31% |
+
+Perché funziona: imponendo `dX/du = c·√(1+X²)` i due lati della cella restano uguali per costruzione,
+e la soluzione è `X = sinh(cu)`. Il prezzo è una variazione di dimensione appena più ampia
+(0.67 invece di 0.71) — cioè si paga nella colonna che non si vede.
+
+**Lo sbieco invece non si tocca.** Qualunque deformazione applicata separatamente ai due assi lascia
+invariata la *direzione* dei tangenti, quindi nessun warp 1-D può raddrizzare gli angoli. E agli otto
+spigoli del cubo si incontrano **tre** celle invece di quattro: 360°/3 = 120°, per forza. Nessuna
+griglia a quadrilateri su una sfera può evitarlo — la topologia impone otto difetti, si può solo
+scegliere dove metterli. Volendo restringerli quasi al punto servirebbe una mappatura **conforme**,
+cioè non separabile: molto più costosa e senza inversa in forma chiusa.
+
+La voce **Vista → Distorsione** nel pannello colora il pianeta per rettangolarità o per sbieco: è il
+modo più rapido per vedere dove stanno gli otto spigoli e quanto è grande la zona che toccano.
 
 ### 2. Distorsione radiale → accettata e legata alla taglia
 
@@ -49,18 +76,19 @@ Le alternative scartate, e perché:
 
 > **Il lato del voxel al suolo vale 1 unità di mondo su tutti i pianeti.**
 
-Non si scala mai il voxel: si cambia `N`, e il raggio si ricava, `R = 2N/π`. Un albero modellato alto 4
-unità è alto 4 blocchi ovunque.
+Non si scala mai il voxel: si cambia `N`, e il raggio si ricava — `R = N/(2·asinh 1) ≈ 0.567·N` con la
+mappatura sinh, `2N/π` con la tangente. Un albero modellato alto 4 unità è alto 4 blocchi ovunque, e la
+direzione radiale non è distorta affatto: gli strati sono spessi esattamente 1 su tutto il pianeta.
 
-| Classe | N | R | celle/guscio | distorsione per blocco |
+| Classe | N | R | celle/guscio | svasatura per blocco |
 |---|---|---|---|---|
-| Luna | 16 | 10.2 | 1.536 | 9.8% |
-| Piccolo | 32 | 20.4 | 6.144 | 4.9% |
-| Medio | 48 | 30.6 | 13.824 | 3.3% |
-| Grande | 64 | 40.7 | 24.576 | 2.5% |
-| Enorme | 96 | 61.1 | 55.296 | 1.6% |
+| Luna | 16 | 9.1 | 1.536 | 11.0% |
+| Piccolo | 32 | 18.2 | 6.144 | 5.5% |
+| Medio | 48 | 27.2 | 13.824 | 3.7% |
+| Grande | 64 | 36.3 | 24.576 | 2.8% |
+| Enorme | 96 | 54.5 | 55.296 | 1.8% |
 
-Sotto `R ≈ 30` si è in territorio dichiaratamente stilizzato: la differenza fra un blocco e quello sopra
+Sotto `R ≈ 25` si è in territorio dichiaratamente stilizzato: la differenza fra un blocco e quello sopra
 si nota. Ottimo per le lune-gadget, non per l'hub principale.
 
 **I tre trattamenti degli asset**, tutti sopra la stessa funzione di deformazione:
@@ -87,7 +115,8 @@ src/world.js    memoria dei voxel (Map con chiave impacchettata) e generazione d
 src/mesher.js   dai voxel ai buffer d'istanza, una faccia alla volta, con occlusione
 src/props.js    i modelli 3D, generati a codice: cassa, albero, lampione, cespuglio, roccia, arco
 src/main.js     scena, camera orbitale, puntamento, pannello
-test/           verifiche della matematica —  node test/planet.test.mjs
+test/planet.test.mjs       bordi fra facce, inversa, invariante del voxel — su ENTRAMBE le mappature
+test/distorsione.test.mjs  dimensione, aspetto e sbieco delle celle, mappatura per mappatura
 ```
 
 **Tre scelte che vale la pena conoscere prima di metterci mano:**
@@ -101,6 +130,10 @@ test/           verifiche della matematica —  node test/planet.test.mjs
 - **L'adiacenza fra facce del cubo non usa una tabella dei 24 casi.** Si esce in coordinate cubo lineari,
   si riclassifica l'asse dominante e si rientra. `test/planet.test.mjs` verifica che il vicinato sia
   simmetrico su tutti i bordi.
+- **«Distorsione» non è una cosa sola.** Dimensione, aspetto e sbieco si vedono in modo diverso e
+  si correggono in modo diverso: misurarli insieme porta a ottimizzare la colonna sbagliata. È
+  successo qui — la prima versione usava il tangent warp, che ottimizza la dimensione e lascia
+  metà pianeta pieno di mattoni.
 - **Attenzione alla mano.** La terna (tangente, radiale, bitangente) è destrorsa come (u, su, v), mentre
   il cubo unitario vuole `x × y = z`: mappare `z` su `+bitangente` rende la trasformazione mancina, il
   winding si inverte e il backface culling mostra l'**interno** del pianeta. Il segno meno su `z` deve

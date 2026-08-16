@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { World, BLOCKS } from './world.js';
 import { PROPS } from './props.js';
-import { cellFromWorld, faccaDIngresso, neighbor } from './planet.js';
+import { cellFromWorld, faccaDIngresso, neighbor, impostaMappa, MAPPE } from './planet.js';
 import { costruisciGeometria, costruisciProps } from './mesher.js';
 import {
   creaMaterialeVoxel, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
@@ -73,6 +73,7 @@ let pennello = { tipo: 'blocco', id: 1 };  // blocco | prop
 let modo = 'costruisci';
 let gap = 0;
 let piega = 1;
+let vista = 0;
 let bersaglio = null; // { hit, place }
 
 const raycaster = new THREE.Raycaster();
@@ -81,7 +82,10 @@ const cella = { face: 0, i: 0, j: 0, k: 0 };
 
 // ------------------------------------------------------------ pianeta
 
-function caricaPianeta(N, seed) {
+function caricaPianeta(N, seed, nomeMappa) {
+  // Prima la mappatura: il raggio del pianeta dipende da quale si usa
+  // (R = 0.6366·N con la tangente, 0.5673·N con sinh).
+  if (nomeMappa) impostaMappa(nomeMappa);
   const t0 = performance.now();
   world = new World(N, seed);
   const tGen = performance.now() - t0;
@@ -97,6 +101,8 @@ function caricaPianeta(N, seed) {
 
   matVoxel = creaMaterialeVoxel(world.N, world.R);
   matVoxel.userData.uniforms.uGap.value = gap;
+  matVoxel.userData.uniforms.uVista.value = vista;
+  matVoxel.userData.uniforms.uAO.value = $('ao').checked ? 1 : 0;
   meshVoxel = new THREE.Mesh(costruisciGeometria(world), matVoxel);
   meshVoxel.frustumCulled = false;
   scene.add(meshVoxel);
@@ -366,7 +372,7 @@ function aggiornaPannello(tGen) {
 }
 
 function costruisciUI() {
-  const selT = $('taglia');
+  const selT = $('taglia'), selM = $('mappa');
   TAGLIE.forEach((t, x) => {
     const o = document.createElement('option');
     o.value = String(t.N);
@@ -374,7 +380,25 @@ function costruisciUI() {
     if (x === 2) o.selected = true;
     selT.appendChild(o);
   });
-  selT.addEventListener('change', () => caricaPianeta(+selT.value, +$('seme').value));
+  for (const [id, m] of Object.entries(MAPPE)) {
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = m.etichetta;
+    if (id === 'sinh') o.selected = true;
+    selM.appendChild(o);
+  }
+  const ricarica = () => caricaPianeta(+selT.value, +$('seme').value, selM.value);
+  selT.addEventListener('change', ricarica);
+  selM.addEventListener('change', ricarica);
+
+  $('vista').addEventListener('change', (e) => {
+    vista = +e.target.value;
+    matVoxel.userData.uniforms.uVista.value = vista;
+    $('legenda').style.display = e.target.value === '0' ? 'none' : 'block';
+    $('legendaTxt').textContent = e.target.value === '1'
+      ? 'verde = quadrata · rosso = rettangolare 1.45:1 o peggio'
+      : 'verde = angolo retto · rosso = 120°, il rombo agli spigoli del cubo';
+  });
 
   const tav = $('tavolozza'), tavP = $('tavolozzaProps');
   const scegli = (el, tipo, id) => {
@@ -423,10 +447,10 @@ function costruisciUI() {
     matVoxel.userData.uniforms.uAO.value = e.target.checked ? 1 : 0;
   });
 
-  $('seme').addEventListener('change', () => caricaPianeta(+selT.value, +$('seme').value));
+  $('seme').addEventListener('change', ricarica);
   $('rigenera').addEventListener('click', () => {
     $('seme').value = String(Math.floor(Math.random() * 9999) + 1);
-    caricaPianeta(+selT.value, +$('seme').value);
+    ricarica();
   });
   $('torre').addEventListener('click', colonnaDiProva);
   $('autoRuota').addEventListener('change', (e) => { controls.autoRotate = e.target.checked; });
@@ -464,9 +488,19 @@ function loop() {
   if (acc >= 500) { $('vFps').textContent = Math.round((frame * 1000) / acc); acc = 0; frame = 0; }
 }
 
+// Se un modulo non arriva (tipico subito dopo una pubblicazione, con la
+// cache di GitHub Pages che serve un index nuovo e un file vecchio) senza
+// questo la pagina resta nera e muta.
+addEventListener('error', (e) => {
+  const el = document.getElementById('crash');
+  if (!el) return;
+  el.style.display = 'block';
+  el.textContent = `Errore: ${e.message || e}\n\nSe è appena stata pubblicata una versione nuova, ricarica con Ctrl+Shift+R.`;
+});
+
 costruisciUI();
 ridimensiona();
-caricaPianeta(48, 1337);
+caricaPianeta(48, 1337, 'sinh');
 loop();
 
 // Gancio di ispezione: comodo dalla console del browser per frugare nello
