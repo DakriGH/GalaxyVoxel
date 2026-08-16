@@ -13,43 +13,59 @@ Nessuna compilazione, nessuna dipendenza da installare: è HTML + moduli ES, thr
 Su una sfera non puoi avere insieme (a) una griglia regolare, (b) celle tutte uguali e (c) colonne che salgono
 senza cambiare dimensione. Sono due distorsioni **indipendenti**, e vanno risolte separatamente.
 
-### 1. Distorsione orizzontale → cubed sphere, e va scomposta in tre
+### 1. Distorsione orizzontale → il vincolo, e quanto ci si può avvicinare
 
-Sei facce di un cubo suddivise `N×N` e proiettate sulla sfera. Topologia regolare ovunque, nessun polo
-degenere. Ma «distorsione» sono **tre cose diverse**, che si vedono in modo molto diverso e vanno
-misurate separate — `node test/distorsione.test.mjs` le stampa tutte:
+**Prima il vincolo, perché decide tutto.** Su una sfera, per una griglia di soli quadrilateri vale
+sempre `Σ (4 − grado(vertice)) = 8` (è Eulero). Se tutti i vertici avessero grado ≥ 4 la somma
+sarebbe ≤ 0: quindi da qualche parte **devono** esserci vertici di grado 3, dove tre celle si
+dividono 360° e ognuna ne prende **120°**. Non è un difetto della proiezione, è topologia — e il
+cubo, con i suoi otto spigoli, è la configurazione con il **numero minimo** di questi punti.
 
-| | cos'è | si vede? | si può togliere? |
-|---|---|---|---|
-| **dimensione** | la cella rimpicciolisce verso i bordi di faccia | **no**: il gradiente fra celle adiacenti è `≈1.3/N`, sotto l'1% su un pianeta grande. L'occhio vede i salti, non le derive lente | no, e non serve |
-| **aspetto** | la cella diventa rettangolare | **sì, moltissimo**: un mattone si riconosce subito | **sì** ← |
-| **sbieco** | la cella diventa un rombo | sì, ma solo in otto zone | **no**, è topologia |
+Quindi la topologia era già ottima. Sbagliata era la **proiezione**: la gnomonica sparge quei 120°
+su due terzi della superficie invece di tenerli attaccati agli otto punti.
 
-Il **tangent warp** (`tan(u·π/4)`) rende uniforme il passo lungo i meridiani, ma lascia celle
-rettangolari fino a **1.41:1 su metà della superficie**. È la cosa più visibile delle tre ed era il
-difetto più grosso delle prime versioni.
+E qui c'è la trappola in cui sono cascato due volte: **una deformazione applicata separatamente a
+`u` e a `v` non può raddrizzare niente.** Allunga i due tangenti ma non ne cambia la direzione,
+quindi l'angolo resta identico a quello della gnomonica. `tan`, `sinh`, qualunque altra: cambiano
+solo il rapporto fra i lati. Per raddrizzare gli angoli serve una mappa **2-D vera**, dove `X`
+dipende da *entrambe* le coordinate.
 
-Il **warp sinh** (`sinh(u·asinh 1)`) la elimina del tutto:
+`tools/ottimizza-mappa.mjs` la cerca dentro la famiglia
 
-| mappatura | lato voxel | aspetto max | superficie rettangolare | angolo max | superficie sbieca |
-|---|---|---|---|---|---|
-| gnomonica pura | 0.47–1.00 | 1.41 | 54% | 120° | 33% |
-| tangente | 0.71–1.00 | 1.41 | 49% | 120° | 28% |
-| **sinh** (usata) | 0.67–1.00 | **1.00** | **0%** | 120° | 31% |
+```
+X(u,v) = u · [1 + (1−u²)·Q(u², v²)]        Y(u,v) = X(v,u)
+```
 
-Perché funziona: imponendo `dX/du = c·√(1+X²)` i due lati della cella restano uguali per costruzione,
-e la soluzione è `X = sinh(cu)`. Il prezzo è una variazione di dimensione appena più ampia
-(0.67 invece di 0.71) — cioè si paga nella colonna che non si vede.
+Il fattore `(1−u²)` garantisce `X(±1,v) = ±1`, cioè il bordo della faccia resta sul bordo del cubo
+e le facce continuano a combaciare cella per cella. `Q` è un polinomio di grado 3 in `(u²,v²)`, dieci
+coefficienti, trovati con Nelder-Mead minimizzando la **dilatazione quasi-conforme** — il rapporto
+fra i semiassi dell'ellisse in cui la mappa trasforma un cerchietto — pesata sull'area vera sulla
+sfera, e **a parità di variazione di dimensione**.
 
-**Lo sbieco invece non si tocca.** Qualunque deformazione applicata separatamente ai due assi lascia
-invariata la *direzione* dei tangenti, quindi nessun warp 1-D può raddrizzare gli angoli. E agli otto
-spigoli del cubo si incontrano **tre** celle invece di quattro: 360°/3 = 120°, per forza. Nessuna
-griglia a quadrilateri su una sfera può evitarlo — la topologia impone otto difetti, si può solo
-scegliere dove metterli. Volendo restringerli quasi al punto servirebbe una mappatura **conforme**,
-cioè non separabile: molto più costosa e senza inversa in forma chiusa.
+| mappatura | disquadratura | dilat. max | scala min/max | superficie **non quadra** |
+|---|---|---|---|---|
+| tangente | 0.228 | 1.71 | 0.85 | **86%** |
+| sinh | 0.182 | 1.72 | 0.62 | **69%** |
+| **conforme** (in uso) | 0.058 | 1.64 | 0.62 | **10%** |
+| conforme spinta | 0.026 | 1.59 | 0.45 | **3%** |
 
-La voce **Vista → Distorsione** nel pannello colora il pianeta per rettangolarità o per sbieco: è il
-modo più rapido per vedere dove stanno gli otto spigoli e quanto è grande la zona che toccano.
+La **conforme costa zero**: stessa variazione di dimensione di sinh (0.62), e la superficie non
+quadra scende da 69% a 10%. La *spinta* lascia rimpicciolire di più le celle vicino agli spigoli e
+arriva al 3% — è la direzione del conforme puro, che porta la disquadratura a zero ma fa collassare
+del tutto le celle agli spigoli (lì la derivata va come `|z|^(1/3)`).
+
+`1.732` è il **minimo teorico** della dilatazione massima: è il rombo a 120° del vertice di grado 3.
+Nessuna mappatura potrà mai scendere sotto — l'unica cosa su cui si lavora è quanto in fretta la
+distorsione svanisce allontanandosi da quegli otto punti.
+
+**Il prezzo, detto per intero.** La conforme ha un gradiente di dimensione più ripido: fra due celle
+adiacenti la dimensione cambia fino al 5-6%, contro l'1-2,5% di sinh. È una rampa continua, non un
+gradino, e si legge come prospettiva; un rombo invece si legge come un errore. `planet.test.mjs`
+verifica questo patto — ogni mappatura dichiara in `limiti` quanto può rimpicciolire una cella e
+quanto può cambiare da una all'altra.
+
+La voce **Vista → Distorsione** colora il pianeta per rettangolarità o per sbieco: con la conforme
+il 98% della superficie visibile è verde, con sinh il 74%.
 
 ### 2. Distorsione radiale → accettata e legata alla taglia
 
@@ -76,17 +92,19 @@ Le alternative scartate, e perché:
 
 > **Il lato del voxel al suolo vale 1 unità di mondo su tutti i pianeti.**
 
-Non si scala mai il voxel: si cambia `N`, e il raggio si ricava — `R = N/(2·asinh 1) ≈ 0.567·N` con la
-mappatura sinh, `2N/π` con la tangente. Un albero modellato alto 4 unità è alto 4 blocchi ovunque, e la
-direzione radiale non è distorta affatto: gli strati sono spessi esattamente 1 su tutto il pianeta.
+Non si scala mai il voxel: si cambia `N`, e il raggio si ricava — con la mappatura conforme
+`R ≈ 0.626·N`, tarato in modo che **nessun** voxel superi l'unità (per una mappa 2-D il massimo
+della scala non cade più al centro della faccia, quindi si misura invece di assumerlo). Un albero
+modellato alto 4 unità è alto 4 blocchi ovunque, e la direzione radiale non è distorta affatto: gli
+strati sono spessi esattamente 1 su tutto il pianeta.
 
 | Classe | N | R | celle/guscio | svasatura per blocco |
 |---|---|---|---|---|
-| Luna | 16 | 9.1 | 1.536 | 11.0% |
-| Piccolo | 32 | 18.2 | 6.144 | 5.5% |
-| Medio | 48 | 27.2 | 13.824 | 3.7% |
-| Grande | 64 | 36.3 | 24.576 | 2.8% |
-| Enorme | 96 | 54.5 | 55.296 | 1.8% |
+| Luna | 16 | 10.0 | 1.536 | 10.0% |
+| Piccolo | 32 | 20.0 | 6.144 | 5.0% |
+| Medio | 48 | 30.0 | 13.824 | 3.3% |
+| Grande | 64 | 40.1 | 24.576 | 2.5% |
+| Enorme | 96 | 60.1 | 55.296 | 1.7% |
 
 Sotto `R ≈ 25` si è in territorio dichiaratamente stilizzato: la differenza fra un blocco e quello sopra
 si nota. Ottimo per le lune-gadget, non per l'hub principale.
@@ -115,8 +133,9 @@ src/world.js    memoria dei voxel (Map con chiave impacchettata) e generazione d
 src/mesher.js   dai voxel ai buffer d'istanza, una faccia alla volta, con occlusione
 src/props.js    i modelli 3D, generati a codice: cassa, albero, lampione, cespuglio, roccia, arco
 src/main.js     scena, camera orbitale, puntamento, pannello
-test/planet.test.mjs       bordi fra facce, inversa, invariante del voxel — su ENTRAMBE le mappature
-test/distorsione.test.mjs  dimensione, aspetto e sbieco delle celle, mappatura per mappatura
+test/planet.test.mjs       bordi fra facce, inversa di Newton, patto di ogni mappatura
+test/distorsione.test.mjs  forma delle celle, misurata sulle mappature DAVVERO in uso
+tools/ottimizza-mappa.mjs  cerca i coefficienti della mappatura conforme (Nelder-Mead)
 ```
 
 **Tre scelte che vale la pena conoscere prima di metterci mano:**
@@ -130,10 +149,14 @@ test/distorsione.test.mjs  dimensione, aspetto e sbieco delle celle, mappatura p
 - **L'adiacenza fra facce del cubo non usa una tabella dei 24 casi.** Si esce in coordinate cubo lineari,
   si riclassifica l'asse dominante e si rientra. `test/planet.test.mjs` verifica che il vicinato sia
   simmetrico su tutti i bordi.
-- **«Distorsione» non è una cosa sola.** Dimensione, aspetto e sbieco si vedono in modo diverso e
-  si correggono in modo diverso: misurarli insieme porta a ottimizzare la colonna sbagliata. È
-  successo qui — la prima versione usava il tangent warp, che ottimizza la dimensione e lascia
-  metà pianeta pieno di mattoni.
+- **«Distorsione» non è una cosa sola**, e le prime due versioni hanno ottimizzato la colonna
+  sbagliata: prima la dimensione (tangente), poi il rapporto fra i lati (sinh). Quella che si vede
+  davvero è la **forma**, e la misura che la riassume è la dilatazione quasi-conforme. Nessuna
+  mappatura separata sui due assi la può migliorare oltre un certo punto: serve una mappa 2-D.
+- **Le mappature conformi non hanno inversa in forma chiusa.** Si invertono con Newton 2×2
+  innescato dalla sinh, tre passi. Se non convergesse, il puntamento smetterebbe di corrispondere
+  a quello che si vede *solo in certe zone* — motivo per cui `planet.test.mjs` prova il giro
+  completo su tutta la faccia, angoli inclusi.
 - **Attenzione alla mano.** La terna (tangente, radiale, bitangente) è destrorsa come (u, su, v), mentre
   il cubo unitario vuole `x × y = z`: mappare `z` su `+bitangente` rende la trasformazione mancina, il
   winding si inverte e il backface culling mostra l'**interno** del pianeta. Il segno meno su `z` deve

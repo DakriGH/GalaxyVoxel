@@ -16,42 +16,161 @@
 const PI_4 = Math.PI / 4;
 const K_SINH = Math.asinh(1);   // 0.881374 — così sinh(K·1) = 1
 
-/**
- * Le due mappature disponibili. Entrambe sono deformazioni SEPARATE sui due
- * assi, quindi nessuna delle due tocca l'angolo fra i lati della cella:
- * quello dipende solo dalla proiezione gnomonica e vale 120° agli otto
- * spigoli del cubo, dove si incontrano TRE celle invece di quattro. È un
- * vincolo topologico, non un difetto da correggere.
- *
- * Quello che cambia è il RAPPORTO fra i due lati:
- *   tangente — rende uniforme il passo lungo i meridiani della faccia, ma
- *              lascia celle rettangolari fino a 1.41:1 su metà superficie
- *   sinh     — rende i due lati uguali OVUNQUE, al prezzo di una variazione
- *              di dimensione un po' più ampia (0.67 invece di 0.71)
- * Per dei voxel vince sinh: una cella che rimpicciolisce piano non si nota,
- * una rettangolare sì.
- */
+// ---------------------------------------------------------------- mappature
+//
+// IL VINCOLO, prima di tutto. Su una sfera, per una griglia di soli
+// quadrilateri vale sempre  Σ (4 − grado(vertice)) = 8  (Eulero). Se tutti i
+// vertici avessero grado ≥ 4 la somma sarebbe ≤ 0: quindi da qualche parte
+// DEVONO esserci vertici di grado 3, dove tre celle si dividono 360° e ognuna
+// prende 120°. Non è un difetto della proiezione, è topologia, e il cubo con
+// i suoi otto spigoli è la configurazione col numero minimo di questi punti.
+//
+// L'unica leva è QUANTO IN FRETTA la distorsione svanisce allontanandosi da
+// quegli otto punti:
+//
+//   tangente/sinh — mappature SEPARATE sui due assi. Una deformazione
+//     applicata a u e a v separatamente allunga i tangenti ma non ne cambia
+//     la direzione: l'angolo resta quello della gnomonica, quindi lo sbieco
+//     è sparso su due terzi della superficie. sinh almeno rende uguali i due
+//     lati, la tangente lascia anche celle rettangolari fino a 1.41:1.
+//
+//   conforme — mappatura 2-D vera: X dipende da entrambi. Ricavata
+//     numericamente da tools/ottimizza-mappa.mjs minimizzando la dilatazione
+//     quasi-conforme (quanto la cella si allontana dal quadrato) a parità di
+//     variazione di dimensione. La superficie non quadra scende dal 69% al
+//     10%, e senza pagare niente sulla dimensione.
+//
+//   conforme-spinta — la stessa cosa lasciando che le celle vicino agli
+//     spigoli rimpiccioliscano di più (0.45 invece di 0.62 del massimo):
+//     la superficie non quadra scende al 4%. È il compromesso che il conforme
+//     puro porta all'estremo, dove le celle agli spigoli collassano del tutto.
+
+const K_CONF = Math.asinh(1);
+
+// Q(s,t) nell'ordine  s⁰t⁰ s⁰t¹ s⁰t² s⁰t³ s¹t⁰ s¹t¹ s¹t² s²t⁰ s²t¹ s³t⁰
+function conforme(q) {
+  const Q = (s, t) => q[0] + t * (q[1] + t * (q[2] + t * q[3]))
+    + s * (q[4] + q[5] * t + q[6] * t * t) + s * s * (q[7] + q[8] * t) + s * s * s * q[9];
+  const Qs = (s, t) => q[4] + q[5] * t + q[6] * t * t + 2 * s * (q[7] + q[8] * t) + 3 * s * s * q[9];
+  const Qt = (s, t) => q[1] + t * (2 * q[2] + 3 * t * q[3]) + s * (q[5] + 2 * q[6] * t) + s * s * q[8];
+
+  // Il fattore (1−s) garantisce X(±1,v) = ±1: il bordo della faccia resta sul
+  // bordo del cubo, quindi le facce continuano a combaciare cella per cella.
+  const asse = (u, v) => {
+    const s = u * u, t = v * v;
+    const Qv = Q(s, t);
+    const P = 1 + (1 - s) * Qv;
+    return {
+      X: u * P,
+      Xu: P + 2 * s * (-Qv + (1 - s) * Qs(s, t)),
+      Xv: 2 * u * v * (1 - s) * Qt(s, t),
+    };
+  };
+
+  return {
+    proietta(u, v, out) {
+      out[0] = asse(u, v).X;
+      out[1] = asse(v, u).X;
+      return out;
+    },
+    /** Newton 2×2, innescato dalla sinh: converge in tre passi. */
+    antiproietta(X, Y, out) {
+      let u = Math.max(-1, Math.min(1, Math.asinh(X) / K_CONF));
+      let v = Math.max(-1, Math.min(1, Math.asinh(Y) / K_CONF));
+      for (let n = 0; n < 4; n++) {
+        const a = asse(u, v), b = asse(v, u);
+        const rx = a.X - X, ry = b.X - Y;
+        if (rx * rx + ry * ry < 1e-24) break;
+        const det = a.Xu * b.Xu - a.Xv * b.Xv;   // [Xu Xv ; Yu Yv], Yu = b.Xv
+        if (Math.abs(det) < 1e-12) break;
+        u -= (b.Xu * rx - a.Xv * ry) / det;
+        v -= (a.Xu * ry - b.Xv * rx) / det;
+        u = Math.max(-1.2, Math.min(1.2, u));
+        v = Math.max(-1.2, Math.min(1.2, v));
+      }
+      out[0] = u; out[1] = v;
+      return out;
+    },
+    // Con una mappa 2-D il massimo della scala non cade più esattamente al
+    // centro della faccia, quindi lo si misura invece di assumerlo: così
+    // resta vero che NESSUN voxel supera l'unità di mondo.
+    fattoreR: 1 / (2 * scalaMassima(asse)),
+  };
+}
+
+/** Semiasse maggiore della cella, cercato su un ottante della faccia. */
+function scalaMassima(asse) {
+  let max = 0;
+  for (let a = 0; a <= 60; a++) {
+    for (let b = 0; b <= a; b++) {
+      const u = a / 60, v = b / 60;
+      const p = asse(u, v), q2 = asse(v, u);
+      const X = p.X, Y = q2.X;
+      const P2 = X * X + Y * Y + 1;
+      const Ax = p.Xu, Ay = q2.Xv;      // ∂(X,Y)/∂u
+      const Bx = p.Xv, By = q2.Xu;      // ∂(X,Y)/∂v
+      const Ap = (Ax * X + Ay * Y) / P2, Bp = (Bx * X + By * Y) / P2;
+      const G11 = (Ax * Ax + Ay * Ay - Ap * (Ax * X + Ay * Y)) / P2;
+      const G22 = (Bx * Bx + By * By - Bp * (Bx * X + By * Y)) / P2;
+      const G12 = (Ax * Bx + Ay * By - Ap * (Bx * X + By * Y)) / P2;
+      const disc = Math.sqrt(Math.max(0, (G11 - G22) ** 2 + 4 * G12 * G12));
+      max = Math.max(max, Math.sqrt((G11 + G22 + disc) / 2));
+    }
+  }
+  return max;
+}
+
+/** Mappature separate sui due assi, nella stessa forma di quelle 2-D. */
+function separabile(f, inv, fattoreR) {
+  return {
+    proietta: (u, v, out) => { out[0] = f(u); out[1] = f(v); return out; },
+    antiproietta: (X, Y, out) => { out[0] = inv(X); out[1] = inv(Y); return out; },
+    fattoreR,
+  };
+}
+
 export const MAPPE = {
   tangente: {
-    etichetta: 'Tangente — passo uniforme',
-    f: (u) => Math.tan(u * PI_4),
-    inv: (x) => Math.atan(x) / PI_4,
-    fattoreR: 2 / Math.PI,      // 0.6366
+    etichetta: 'Tangente — celle rettangolari',
+    limiti: { latoMin: 0.70, saltoMax: 0.045 },
+    ...separabile((u) => Math.tan(u * PI_4), (x) => Math.atan(x) / PI_4, 2 / Math.PI),
   },
   sinh: {
-    etichetta: 'Sinh — celle quadrate',
-    f: (u) => Math.sinh(K_SINH * u),
-    inv: (x) => Math.asinh(x) / K_SINH,
-    fattoreR: 1 / (2 * K_SINH), // 0.5673
+    etichetta: 'Sinh — lati uguali, ma sbieche',
+    limiti: { latoMin: 0.65, saltoMax: 0.075 },
+    ...separabile((u) => Math.sinh(K_SINH * u), (x) => Math.asinh(x) / K_SINH, 1 / (2 * K_SINH)),
+  },
+  conforme: {
+    etichetta: 'Conforme — celle quadre',
+    limiti: { latoMin: 0.55, saltoMax: 0.10 },
+    q: [-0.210526278, 0.223898313, -0.088982529, 0.141761829, -0.042825141,
+      -0.026119276, 0.230294821, 0.076632951, -0.291278183, -0.076076056],
+  },
+  'conforme-spinta': {
+    etichetta: 'Conforme spinta — quadre al 97%',
+    limiti: { latoMin: 0.48, saltoMax: 0.115 },
+    q: [-0.191228576, 0.184396943, -0.028310190, 0.098220734, -0.082065909,
+      -0.015994116, 0.275123585, 0.114640287, -0.155719748, -0.101771868],
   },
 };
 
-let mappaAttiva = 'sinh';
+// I `limiti` sono il patto di ogni mappatura: quanto può rimpicciolire una
+// cella e quanto può cambiare da una cella alla successiva. Sono la contro-
+// partita che si paga per raddrizzare gli angoli, e planet.test.mjs li
+// verifica — se una modifica sfora, è una scelta di progetto, non un bug da
+// zittire alzando la soglia.
+for (const m of Object.values(MAPPE)) if (m.q) Object.assign(m, conforme(m.q));
+
+let mappaAttiva = 'conforme';
 export function impostaMappa(nome) {
   if (MAPPE[nome]) mappaAttiva = nome;
 }
 export function mappa() {
   return mappaAttiva;
+}
+/** I coefficienti da passare allo shader (zeri per le separabili). */
+export function coefficienti() {
+  return MAPPE[mappaAttiva].q || new Array(10).fill(0);
 }
 
 // Basi ortonormali delle sei facce: (right, up, normal), tutte destrorse
@@ -73,18 +192,21 @@ export function radiusForN(N) {
   return N * MAPPE[mappaAttiva].fattoreR;
 }
 
-/** Raddrizza la griglia del cubo prima di proiettarla sulla sfera. */
-export function warp(x) {
-  return MAPPE[mappaAttiva].f(x);
+const _w = [0, 0];
+
+/** Dalle coordinate di griglia (u,v) al punto sul cubo (X,Y). */
+export function proietta(u, v, out = [0, 0]) {
+  return MAPPE[mappaAttiva].proietta(u, v, out);
 }
-export function unwarp(x) {
-  return MAPPE[mappaAttiva].inv(x);
+export function antiproietta(X, Y, out = [0, 0]) {
+  return MAPPE[mappaAttiva].antiproietta(X, Y, out);
 }
 
 /** Direzione unitaria dal centro del pianeta, date coordinate di faccia u,v ∈ [-1,1]. */
 export function dirFromFaceUV(face, u, v, out = [0, 0, 0]) {
   const f = FACES[face];
-  const wu = warp(u), wv = warp(v);
+  const w = proietta(u, v, _w);
+  const wu = w[0], wv = w[1];
   let x = f.n[0] + wu * f.r[0] + wv * f.u[0];
   let y = f.n[1] + wu * f.r[1] + wv * f.u[1];
   let z = f.n[2] + wu * f.r[2] + wv * f.u[2];
@@ -130,12 +252,13 @@ export function contFromWorld(px, py, pz, N, R, out = { face: 0, gu: 0, gv: 0, r
   const s = 1 / Math.abs(comp);
   const qx = dx * s, qy = dy * s, qz = dz * s;
 
-  const u = unwarp(qx * f.r[0] + qy * f.r[1] + qz * f.r[2]);
-  const v = unwarp(qx * f.u[0] + qy * f.u[1] + qz * f.u[2]);
+  const w = antiproietta(
+    qx * f.r[0] + qy * f.r[1] + qz * f.r[2],
+    qx * f.u[0] + qy * f.u[1] + qz * f.u[2], _w);
 
   out.face = face;
-  out.gu = ((u + 1) * N) / 2;   // coordinate di griglia continue, in [0, N]
-  out.gv = ((v + 1) * N) / 2;
+  out.gu = ((w[0] + 1) * N) / 2;   // coordinate di griglia continue, in [0, N]
+  out.gv = ((w[1] + 1) * N) / 2;
   out.rad = len;
   return out;
 }

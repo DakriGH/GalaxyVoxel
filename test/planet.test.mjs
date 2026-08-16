@@ -5,7 +5,7 @@
 // sempre "esposti" e ci si costruisce sopra nel punto sbagliato.
 
 import {
-  cellFromWorld, cellCenter, neighbor, radiusForN, warp, unwarp, impostaMappa, MAPPE,
+  cellFromWorld, cellCenter, neighbor, radiusForN, proietta, antiproietta, impostaMappa, MAPPE,
 } from '../src/planet.js';
 
 let falliti = 0;
@@ -17,13 +17,32 @@ const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++;
 const MAPPATURE = Object.keys(MAPPE);
 const perOgniMappa = (fn) => { for (const m of MAPPATURE) { impostaMappa(m); fn(m); } };
 
-// ---------------------------------------------------------------- warp
+// ------------------------------------------------------- proiezione 2-D
+//
+// Le mappature conformi non hanno inversa in forma chiusa: si invertono con
+// Newton. Se non convergesse, il puntamento smetterebbe di corrispondere a
+// quello che si vede — e in modo sottile, solo in certe zone. Qui si
+// controlla il giro completo su tutta la faccia, angoli inclusi.
 perOgniMappa((m) => {
-  for (const x of [-1, -0.5, 0, 0.37, 1]) {
-    ok(Math.abs(unwarp(warp(x)) - x) < 1e-12, `${m}: warp/unwarp non invertono in ${x}`);
+  const w = [0, 0], z = [0, 0];
+  let peggio = 0;
+  for (let a = -20; a <= 20; a++) {
+    for (let b = -20; b <= 20; b++) {
+      const u = a / 20, v = b / 20;
+      proietta(u, v, w);
+      antiproietta(w[0], w[1], z);
+      peggio = Math.max(peggio, Math.abs(z[0] - u), Math.abs(z[1] - v));
+    }
   }
-  ok(Math.abs(warp(1) - 1) < 1e-12, `${m}: warp(1) deve valere 1, vale ${warp(1)}`);
-  console.log(`warp ↔ unwarp (${m}): ok`);
+  ok(peggio < 1e-9, `${m}: l'inversa sbaglia fino a ${peggio.toExponential(2)}`);
+
+  // Il bordo della faccia deve restare sul bordo del cubo, o le facce
+  // adiacenti non combaciano più e si aprono fessure sulle cuciture.
+  for (const v of [-1, -0.5, 0, 0.31, 1]) {
+    proietta(1, v, w);
+    ok(Math.abs(w[0] - 1) < 1e-12, `${m}: proietta(1, ${v}) porta X a ${w[0]}, non a 1`);
+  }
+  console.log(`proiezione ↔ inversa, bordo di faccia (${m}): ok`);
 });
 
 // -------------------------------------------------- andata/ritorno cella
@@ -134,13 +153,14 @@ perOgniMappa((m) => {
         }
       }
     }
+    const lim = MAPPE[m].limiti;
     ok(max <= 1.0001, `${m} N=${N}: lato massimo ${max.toFixed(3)} > 1 — R non è tarato su N`);
-    ok(min > 0.63, `${m} N=${N}: lato minimo ${min.toFixed(3)}, troppo`);
-    // il salto cala come 1/N: su un pianeta grande è sotto l'1%
-    ok(salto < 1.3 / N, `${m} N=${N}: salto ${(salto * 100).toFixed(2)}% fra celle adiacenti: si vedrebbe`);
-    // Con sinh l'aspetto è 1.000 esatto: quel che resta è errore di misura,
-    // perché la distanza fra due CENTRI media le larghezze di due celle
-    // diverse. Ecco perché la soglia è legata al gradiente e non è fissa.
+    ok(min > lim.latoMin, `${m} N=${N}: lato minimo ${min.toFixed(3)}, sotto il patto di ${lim.latoMin}`);
+    ok(salto < lim.saltoMax, `${m} N=${N}: salto ${(salto * 100).toFixed(2)}% fra celle adiacenti, sopra il patto di ${(lim.saltoMax * 100).toFixed(1)}%`);
+    // NB: questo "aspetto" è misurato fra CENTRI di celle, quindi mescola la
+    // forma della cella con il gradiente di dimensione. Per la forma vera
+    // (dilatazione quasi-conforme) vale test/distorsione.test.mjs — è là che
+    // si giudicano le mappature, non qui.
     if (m === 'sinh') {
       ok(asp < 1 + 1.5 * salto,
         `sinh N=${N}: aspetto ${asp.toFixed(3)} oltre il margine di misura — le celle dovrebbero essere quadrate`);

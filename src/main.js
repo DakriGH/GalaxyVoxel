@@ -384,7 +384,7 @@ function costruisciUI() {
     const o = document.createElement('option');
     o.value = id;
     o.textContent = m.etichetta;
-    if (id === 'sinh') o.selected = true;
+    if (id === 'conforme') o.selected = true;
     selM.appendChild(o);
   }
   const ricarica = () => caricaPianeta(+selT.value, +$('seme').value, selM.value);
@@ -500,7 +500,7 @@ addEventListener('error', (e) => {
 
 costruisciUI();
 ridimensiona();
-caricaPianeta(48, 1337, 'sinh');
+caricaPianeta(48, 1337, 'conforme');
 loop();
 
 // Gancio di ispezione: comodo dalla console del browser per frugare nello

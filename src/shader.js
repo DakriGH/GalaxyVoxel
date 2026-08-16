@@ -9,7 +9,7 @@
 // pianeta non costa niente, e nemmeno le sue cinque facce nascoste.
 
 import * as THREE from 'three';
-import { FACES, mappa } from './planet.js';
+import { FACES, mappa, coefficienti } from './planet.js';
 
 // Le sei facce del voxel, in coordinate locali destrorse (x = tangente u,
 // y = radiale, z = -bitangente). Vedi la nota sulla MANO più sotto.
@@ -27,17 +27,29 @@ export const DIR = [
 const BASE = /* glsl */`
   uniform float uN;
   uniform float uR;
-  uniform float uMappa;   // 0 = tangente, 1 = sinh
+  uniform float uMappa;   // 0 = tangente, 1 = sinh, 2 = conforme
+  uniform float uQ[10];
   uniform vec3  uFaceR[6];
   uniform vec3  uFaceU[6];
   uniform vec3  uFaceN[6];
+
+  // Un asse della mappatura conforme. Dipende da ENTRAMBE le coordinate:
+  // è quello che le permette di raddrizzare gli angoli, cosa che nessuna
+  // deformazione separata sui due assi può fare.
+  float gvxAsse(float u, float v) {
+    float s = u * u, t = v * v;
+    float Q = uQ[0] + t * (uQ[1] + t * (uQ[2] + t * uQ[3]))
+            + s * (uQ[4] + uQ[5] * t + uQ[6] * t * t)
+            + s * s * (uQ[7] + uQ[8] * t) + s * s * s * uQ[9];
+    return u * (1.0 + (1.0 - s) * Q);
+  }
 
   // La gemella di MAPPE in planet.js: se le due divergono, il puntamento
   // smette di corrispondere a quello che si vede.
   vec2 gvxWarp(vec2 uv) {
     if (uMappa < 0.5) return tan(uv * 0.78539816339);
-    vec2 e = exp(uv * 0.88137358702);
-    return 0.5 * (e - 1.0 / e);
+    if (uMappa < 1.5) { vec2 e = exp(uv * 0.88137358702); return 0.5 * (e - 1.0 / e); }
+    return vec2(gvxAsse(uv.x, uv.y), gvxAsse(uv.y, uv.x));
   }
 
   // Indici COSTANTI: l'accesso dinamico a un array di uniform non è
@@ -87,7 +99,8 @@ function uniformiBase(N, R) {
   return {
     uN: { value: N },
     uR: { value: R },
-    uMappa: { value: mappa() === 'sinh' ? 1 : 0 },
+    uMappa: { value: mappa() === 'tangente' ? 0 : mappa() === 'sinh' ? 1 : 2 },
+    uQ: { value: Float32Array.from(coefficienti()) },
     uFaceR: { value: FACES.map((f) => new THREE.Vector3(...f.r)) },
     uFaceU: { value: FACES.map((f) => new THREE.Vector3(...f.u)) },
     uFaceN: { value: FACES.map((f) => new THREE.Vector3(...f.n)) },

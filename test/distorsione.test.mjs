@@ -1,101 +1,116 @@
-// Misura la FORMA delle celle, non solo la loro dimensione.
+// Misura la FORMA delle celle di ogni mappatura registrata in planet.js.
 // `node test/distorsione.test.mjs`
 //
-// La dimensione che cambia piano non si vede. La forma sì: una cella
-// rettangolare o sbieca si riconosce a colpo d'occhio. Qui si misurano
-// separatamente le tre cose, per ogni mappatura candidata.
+// Importante: misura le mappature VERE, quelle che finiscono nel gioco, non
+// una copia parallela — altrimenti il test resta verde mentre il codice
+// spedito cambia sotto.
+//
+// La misura giusta è la DILATAZIONE QUASI-CONFORME: il rapporto fra i due
+// semiassi dell'ellisse in cui la mappa trasforma un cerchietto.
+//   1.000 = cella quadra
+//   1.414 = quadrato schiacciato a rettangolo 1.41:1, oppure rombo a ~110°
+//   1.732 = rombo a 120°, il minimo teorico agli spigoli del cubo
+// Riassume in un numero solo sia la rettangolarità sia lo sbieco, che è
+// quello che serve: all'occhio interessa se la cella sembra un quadrato,
+// non in che modo ha smesso di esserlo.
 
-const K = Math.asinh(1);   // 0.881374, così sinh(K·1) = 1
+import { MAPPE, impostaMappa, dirFromFaceUV } from '../src/planet.js';
 
-const MAPPE = {
-  // proiezione gnomonica pura: la griglia del cubo tirata sulla sfera
-  gnomonica: { f: (u) => u, df: () => 1 },
-  // tangent warp: rende uniforme il PASSO lungo i meridiani della faccia
-  tangente: { f: (u) => Math.tan(u * Math.PI / 4), df: (u) => (Math.PI / 4) / Math.cos(u * Math.PI / 4) ** 2 },
-  // sinh: sceglie di rendere uniforme il RAPPORTO fra i due lati
-  sinh: { f: (u) => Math.sinh(K * u), df: (u) => K * Math.cosh(K * u) },
-};
+let falliti = 0;
+const ok = (c, m) => { if (!c) { console.error('  ✗', m); falliti++; } };
 
-/**
- * Sulla faccia +X il punto del cubo è (1, X, Y) e la direzione è la sua
- * normalizzazione. Da lì si ricavano i due vettori tangenti e quindi
- * lunghezze e angolo della cella.
- */
-function metriche(X, Y) {
-  const P2 = 1 + X * X + Y * Y;
-  // |∂p/∂X| e |∂p/∂Y| della gnomonica
-  const gx = Math.sqrt(1 + Y * Y) / P2;
-  const gy = Math.sqrt(1 + X * X) / P2;
-  // angolo fra i due tangenti
-  const cos = -X * Y / Math.sqrt((1 + X * X) * (1 + Y * Y));
-  return { gx, gy, angolo: (Math.acos(cos) * 180) / Math.PI };
-}
+const H = 1e-4;
 
-function analizza(nome) {
-  const m = MAPPE[nome];
-  const passi = 240;
-  let latoMin = Infinity, latoMax = 0;
-  let aspMax = 1, angMax = 90;
-  let aspSomma = 0, angSomma = 0, n = 0;
-  let aspOltre10 = 0, angOltre5 = 0;
-
-  // normalizzazione: al centro della faccia il lato deve valere 1
-  const rateCentro = m.df(0) * metriche(0, 0).gx;
-
-  for (let a = 0; a < passi; a++) {
-    for (let b = 0; b < passi; b++) {
-      const u = (2 * (a + 0.5)) / passi - 1;
-      const v = (2 * (b + 0.5)) / passi - 1;
-      const X = m.f(u), Y = m.f(v);
-      const q = metriche(X, Y);
-      const lu = (m.df(u) * q.gx) / rateCentro;   // lato lungo u, in unità voxel
-      const lv = (m.df(v) * q.gy) / rateCentro;
-      const asp = Math.max(lu / lv, lv / lu);
-      latoMin = Math.min(latoMin, lu, lv);
-      latoMax = Math.max(latoMax, lu, lv);
-      aspMax = Math.max(aspMax, asp);
-      angMax = Math.max(angMax, q.angolo);
-      aspSomma += asp; angSomma += q.angolo; n++;
-      if (asp > 1.1) aspOltre10++;
-      if (q.angolo > 95) angOltre5++;
-    }
-  }
+/** Metrica indotta sulla sfera, per differenze finite sulla mappa vera. */
+function metrica(u, v) {
+  const p = dirFromFaceUV(4, u, v, [0, 0, 0]);
+  const a = dirFromFaceUV(4, u + H, v, [0, 0, 0]);
+  const b = dirFromFaceUV(4, u, v + H, [0, 0, 0]);
+  const du = [(a[0] - p[0]) / H, (a[1] - p[1]) / H, (a[2] - p[2]) / H];
+  const dv = [(b[0] - p[0]) / H, (b[1] - p[1]) / H, (b[2] - p[2]) / H];
+  const G11 = du[0] ** 2 + du[1] ** 2 + du[2] ** 2;
+  const G22 = dv[0] ** 2 + dv[1] ** 2 + dv[2] ** 2;
+  const G12 = du[0] * dv[0] + du[1] * dv[1] + du[2] * dv[2];
+  const disc = Math.sqrt(Math.max(0, (G11 - G22) ** 2 + 4 * G12 * G12));
+  const l1 = (G11 + G22 + disc) / 2, l2 = (G11 + G22 - disc) / 2;
   return {
-    nome,
-    latoMin, latoMax,
-    aspMax, aspMedio: aspSomma / n,
-    angMax, angMedio: angSomma / n,
-    superficieRettangolare: aspOltre10 / n,
-    superficieSbieca: angOltre5 / n,
-    // quante celle per lato di faccia servono per avere un voxel = 1 al centro
-    fattoreR: 1 / (2 * rateCentro),
+    dil: Math.sqrt(l1 / Math.max(l2, 1e-18)),
+    scala: (l1 * l2) ** 0.25,
+    angolo: (Math.acos(Math.max(-1, Math.min(1, G12 / Math.sqrt(G11 * G22)))) * 180) / Math.PI,
   };
 }
 
-const pct = (x) => `${(x * 100).toFixed(0)}%`;
-console.log('Forma della cella superiore, su tutta la faccia del cubo.\n');
-console.log('mappatura   lato voxel    aspetto (max/medio)   angolo (max/medio)   sup. rettangolare  sup. sbieca   R/N');
-for (const nome of ['gnomonica', 'tangente', 'sinh']) {
-  const r = analizza(nome);
+const PASSI = 90;
+function analizza() {
+  let peso = 0, somma = 0, sMin = Infinity, sMax = 0, dilMax = 1, oltre = 0;
+  let angMax = 90;
+  for (let a = 0; a < PASSI; a++) {
+    for (let b = 0; b < PASSI; b++) {
+      const u = (2 * (a + 0.5)) / PASSI - 1;
+      const v = (2 * (b + 0.5)) / PASSI - 1;
+      const m = metrica(u, v);
+      const p = m.scala * m.scala;         // area vera: pesa quello che si vede
+      somma += p * Math.log(m.dil) ** 2;
+      peso += p;
+      if (m.dil > 1.05) oltre += p;
+      sMin = Math.min(sMin, m.scala); sMax = Math.max(sMax, m.scala);
+      dilMax = Math.max(dilMax, m.dil);
+      angMax = Math.max(angMax, m.angolo);
+    }
+  }
+  return {
+    disq: Math.sqrt(somma / peso),
+    dilMax, angMax,
+    scala: sMin / sMax,
+    nonQuadra: oltre / peso,
+  };
+}
+
+console.log('Forma delle celle, misurata sulle mappature davvero in uso.\n');
+console.log('mappatura           disquadratura   dilat. max   angolo max   scala min/max   superficie non quadra');
+
+const risultati = {};
+for (const nome of Object.keys(MAPPE)) {
+  impostaMappa(nome);
+  const r = analizza();
+  risultati[nome] = r;
   console.log(
-    `${nome.padEnd(11)} ${r.latoMin.toFixed(2)}–${r.latoMax.toFixed(2)}    ` +
-    `${r.aspMax.toFixed(2)} / ${r.aspMedio.toFixed(2)}          ` +
-    `${r.angMax.toFixed(0)}° / ${r.angMedio.toFixed(0)}°         ` +
-    `${pct(r.superficieRettangolare).padStart(6)}          ` +
-    `${pct(r.superficieSbieca).padStart(5)}       ${r.fattoreR.toFixed(4)}`,
-  );
+    `${nome.padEnd(19)} ${r.disq.toFixed(4).padStart(9)}      ${r.dilMax.toFixed(3).padStart(7)}` +
+    `      ${r.angMax.toFixed(1).padStart(6)}°       ${r.scala.toFixed(3).padStart(6)}` +
+    `        ${(r.nonQuadra * 100).toFixed(1).padStart(5)}%`);
+}
+
+// -------------------------------------------------------------- verifiche
+{
+  const c = risultati.conforme, s = risultati.sinh;
+
+  ok(c.nonQuadra < s.nonQuadra / 5,
+    `la conforme deve ridurre di almeno 5 volte la superficie non quadra: ${(s.nonQuadra * 100).toFixed(1)}% → ${(c.nonQuadra * 100).toFixed(1)}%`);
+  ok(c.scala >= s.scala - 0.02,
+    `la conforme non deve peggiorare la variazione di dimensione: ${s.scala.toFixed(3)} → ${c.scala.toFixed(3)}`);
+
+  // 1.732 = rombo a 120° allo spigolo del cubo. Nessuna mappatura può
+  // scendere sotto: se un giorno un risultato ci passa sotto, è un errore
+  // di misura o la mappa ha smesso di coprire gli spigoli.
+  for (const [nome, r] of Object.entries(risultati)) {
+    ok(r.dilMax <= 1.7325, `${nome}: dilatazione ${r.dilMax.toFixed(4)} sopra il rombo a 120°, impossibile`);
+    ok(r.dilMax > 1.4, `${nome}: dilatazione massima ${r.dilMax.toFixed(3)}, troppo bassa — gli spigoli non sono campionati`);
+    ok(r.scala > 0.3, `${nome}: le celle collassano a ${r.scala.toFixed(3)} del massimo`);
+  }
 }
 
 console.log(`
- · "aspetto"  = quanto la cella è rettangolare (1.00 = quadrata)
- · "angolo"   = quanto è sbieca (90° = ad angolo retto, 120° = rombo)
- · "sup. rettangolare" = frazione della faccia con aspetto oltre 1.10
- · "sup. sbieca"       = frazione della faccia con angolo oltre 95°
+ · disquadratura   media pesata sull'area di quanto la cella si allontana
+                   dal quadrato. 0 = tutte quadre.
+ · dilat. max      1.732 è il MINIMO TEORICO: è il rombo a 120° che si forma
+                   dove tre celle si incontrano. Su una sfera, per Eulero,
+                   Σ(4−grado) = 8, quindi quei punti devono esistere.
+ · superficie      frazione dell'area con dilatazione oltre 1.05, cioè dove
+   non quadra      la cella si vede che non è un quadrato.
 
-L'angolo NON dipende dalla mappatura: qualunque deformazione separata sui
-due assi lascia invariata la direzione dei tangenti. I 120° agli otto
-spigoli del cubo sono un vincolo topologico — lì si incontrano TRE celle
-invece di quattro, e 360°/3 fa 120°. Nessuna griglia a quadrilateri su una
-sfera può evitarlo: si può solo scegliere dove metterlo.
+Le separabili (tangente, sinh) non possono raddrizzare gli angoli: deformare
+u e v separatamente allunga i tangenti senza ruotarli. Serve una mappa 2-D,
+ed è quello che tools/ottimizza-mappa.mjs cerca.`);
 
-L'aspetto invece si azzera: con sinh i due lati sono uguali ovunque.`);
+console.log(falliti ? `\n${falliti} VERIFICHE FALLITE` : '\nTutto a posto.');
+process.exit(falliti ? 1 : 0);
