@@ -1,0 +1,141 @@
+// Verifica della matematica del cubed sphere. `node test/planet.test.mjs`
+//
+// Il pezzo che si rompe in silenzio è l'attraversamento dei bordi fra facce:
+// se sbaglia, il mondo sembra a posto ma i voxel sulle cuciture risultano
+// sempre "esposti" e ci si costruisce sopra nel punto sbagliato.
+
+import { cellFromWorld, cellCenter, neighbor, radiusForN, warp, unwarp } from '../src/planet.js';
+
+let falliti = 0;
+const ok = (cond, msg) => { if (!cond) { console.error('  ✗', msg); falliti++; } };
+
+// ---------------------------------------------------------------- warp
+{
+  for (const x of [-1, -0.5, 0, 0.37, 1]) {
+    ok(Math.abs(unwarp(warp(x)) - x) < 1e-12, `warp/unwarp non invertono in ${x}`);
+  }
+  console.log('warp ↔ unwarp: ok');
+}
+
+// -------------------------------------------------- andata/ritorno cella
+{
+  for (const N of [16, 48, 96]) {
+    const R = radiusForN(N);
+    let errori = 0;
+    for (let face = 0; face < 6; face++) {
+      for (let t = 0; t < 400; t++) {
+        const i = Math.floor(Math.random() * N);
+        const j = Math.floor(Math.random() * N);
+        const k = Math.floor(Math.random() * 9) - 4;
+        const p = cellCenter(face, i, j, k, N, R);
+        const c = cellFromWorld(p[0], p[1], p[2], N, R);
+        if (c.face !== face || c.i !== i || c.j !== j || c.k !== k) errori++;
+      }
+    }
+    ok(errori === 0, `N=${N}: ${errori} celle non tornano dopo il giro mondo→cella`);
+  }
+  console.log('cella → mondo → cella: ok');
+}
+
+// ---------------------------------------------------- vicini: simmetria
+// Se B è il vicino destro di A, allora A deve stare fra i vicini di B.
+// Vale anche a cavallo dei bordi, dove la direzione può ruotare.
+{
+  for (const N of [16, 48]) {
+    let errori = 0, bordi = 0;
+    const passi = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let face = 0; face < 6; face++) {
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) {
+          for (const [di, dj] of passi) {
+            const b = neighbor(face, i, j, di, dj, N, {});
+            if (b.face !== face) bordi++;
+            const ritorno = passi.some(([ei, ej]) => {
+              const a = neighbor(b.face, b.i, b.j, ei, ej, N, {});
+              return a.face === face && a.i === i && a.j === j;
+            });
+            if (!ritorno) errori++;
+          }
+        }
+      }
+    }
+    ok(errori === 0, `N=${N}: ${errori} vicinati non simmetrici`);
+    ok(bordi > 0, `N=${N}: nessun attraversamento di bordo — il test non prova niente`);
+  }
+  console.log('vicini simmetrici, bordi inclusi: ok');
+}
+
+// ------------------------------------------- vicini: sempre contigui
+// Il centro del vicino non può distare più di ~1.6 voxel: se la logica dei
+// bordi sbaglia faccia, il salto è enorme e questo lo becca.
+{
+  const N = 48, R = radiusForN(N);
+  let peggio = 0;
+  for (let face = 0; face < 6; face++) {
+    for (let i = 0; i < N; i += 3) {
+      for (let j = 0; j < N; j += 3) {
+        const a = cellCenter(face, i, j, 0, N, R);
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const b = neighbor(face, i, j, di, dj, N, {});
+          const p = cellCenter(b.face, b.i, b.j, 0, N, R);
+          peggio = Math.max(peggio, Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]));
+        }
+      }
+    }
+  }
+  ok(peggio < 1.6, `vicino troppo lontano: ${peggio.toFixed(3)} unità`);
+  console.log(`distanza massima fra celle vicine: ${peggio.toFixed(3)} (voxel = 1)`);
+}
+
+// -------------------------------------- l'invariante: il voxel misura 1
+//
+// Il lato vale esattamente 1 al centro di ogni faccia e cala fino a ~0.72
+// a metà dei bordi: è la distorsione residua del cubed sphere equiangolare
+// (senza tangent warp il rapporto di area sarebbe 5.2:1, con il warp è
+// 1.41:1). Non è eliminabile con una mappatura 1-D e a schermo non si
+// vede, perché il gradiente fra celle vicine resta sotto l'1%.
+{
+  console.log('\n  N      R    lato voxel     estremi   salto max fra celle vicine');
+  for (const N of [16, 32, 48, 64, 96]) {
+    const R = radiusForN(N);
+    // k = -0.5 mette il campione al RAGGIO R, cioè alla base dello strato 0:
+    // è lì che il lato deve valere 1. Al centro dello strato (R+0.5) è già
+    // più largo dello 0.5/R della svasatura verticale, che qui non c'entra.
+    const lato = (f, i, j) => {
+      const a = cellCenter(f, i, j, -0.5, N, R);
+      const b = neighbor(f, i, j, 1, 0, N, {});
+      const p = cellCenter(b.face, b.i, b.j, -0.5, N, R);
+      return Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]);
+    };
+    let min = Infinity, max = 0, salto = 0;
+    for (let face = 0; face < 6; face++) {
+      for (let i = 1; i < N - 2; i++) {
+        for (let j = 1; j < N - 2; j++) {
+          const d = lato(face, i, j);
+          min = Math.min(min, d); max = Math.max(max, d);
+          const e = lato(face, i + 1, j);
+          salto = Math.max(salto, Math.max(d / e, e / d) - 1);
+        }
+      }
+    }
+    ok(max <= 1.0001, `N=${N}: lato massimo ${max.toFixed(3)} > 1 — R non è tarato su N`);
+    ok(min > 0.71, `N=${N}: lato minimo ${min.toFixed(3)} — il tangent warp non sta lavorando`);
+    // il salto cala come 1/N: su un pianeta grande è sotto l'1%
+    ok(salto < 1.1 / N, `N=${N}: salto ${(salto * 100).toFixed(2)}% fra celle adiacenti: si vedrebbe`);
+    console.log(`${String(N).padStart(3)} ${R.toFixed(1).padStart(6)}   ${min.toFixed(3)}–${max.toFixed(3)}   ${((max / min - 1) * 100).toFixed(0)}%        ${(salto * 100).toFixed(2)}%`);
+  }
+}
+
+// --------------------------------- la svasatura verticale, per confronto
+{
+  console.log('\n  N      R   altezza max   svasatura in cima   per blocco');
+  for (const N of [16, 32, 48, 64, 96]) {
+    const R = radiusForN(N);
+    const maxK = Math.max(2, Math.round(R * 0.25));
+    ok(Math.abs(maxK / R - 0.25) < 0.06, `N=${N}: svasatura ${(maxK / R).toFixed(3)} lontana dal 25% previsto`);
+    console.log(`${String(N).padStart(3)} ${R.toFixed(1).padStart(6)}   ${String(maxK).padStart(6)}        +${((maxK / R) * 100).toFixed(1)}%             ${((1 / R) * 100).toFixed(1)}%`);
+  }
+}
+
+console.log(falliti ? `\n${falliti} VERIFICHE FALLITE` : '\nTutto a posto.');
+process.exit(falliti ? 1 : 0);
