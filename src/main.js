@@ -3,15 +3,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { World, BLOCKS } from './world.js';
+import { MondoCartesiano, disallineamentoMedio } from './cartesiano.js';
 import { PROPS } from './props.js';
 import * as planet from './planet.js';
-import { cellFromWorld, faccaDIngresso, neighbor, impostaMappa, MAPPE } from './planet.js';
-import { costruisciGeometria, costruisciProps } from './mesher.js';
+import { cellFromWorld, faccaDIngresso, neighbor, impostaMappa, MAPPE, radiusForN } from './planet.js';
+import { costruisciGeometria, costruisciGeometriaCartesiana, costruisciProps } from './mesher.js';
 import {
-  creaMaterialeVoxel, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
+  creaMaterialeVoxel, creaMaterialeCubo, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
 
-export const VERSIONE = 'v6 · 16-08-2026';
+export const VERSIONE = 'v8 · 16-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -78,6 +79,8 @@ let modo = 'costruisci';
 let gap = 0;
 let piega = 1;
 let vista = 0;
+let tipoMondo = 'sfera';   // sfera | cartesiano
+const cart = () => tipoMondo === 'cartesiano';
 let bersaglio = null; // { hit, place }
 
 const raycaster = new THREE.Raycaster();
@@ -91,7 +94,9 @@ function caricaPianeta(N, seed, nomeMappa) {
   // (R = 0.6366·N con la tangente, 0.5673·N con sinh).
   if (nomeMappa) impostaMappa(nomeMappa);
   const t0 = performance.now();
-  world = new World(N, seed);
+  // Stesso raggio nei due casi, così il confronto è onesto: cambia solo
+  // COME la griglia è disposta, non quanto è grande il pianeta.
+  world = cart() ? new MondoCartesiano(radiusForN(N), seed) : new World(N, seed);
   const tGen = performance.now() - t0;
 
   if (meshVoxel) { scene.remove(meshVoxel); meshVoxel.geometry.dispose(); }
@@ -103,11 +108,11 @@ function caricaPianeta(N, seed, nomeMappa) {
   if (alone) { scene.remove(alone); alone.geometry.dispose(); alone.material.dispose(); }
   if (cursore) { scene.remove(cursore); cursore.material.dispose(); }
 
-  matVoxel = creaMaterialeVoxel(world.N, world.R);
+  matVoxel = cart() ? creaMaterialeCubo() : creaMaterialeVoxel(world.N, world.R);
   matVoxel.userData.uniforms.uGap.value = gap;
-  matVoxel.userData.uniforms.uVista.value = vista;
   matVoxel.userData.uniforms.uAO.value = $('ao').checked ? 1 : 0;
-  meshVoxel = new THREE.Mesh(costruisciGeometria(world), matVoxel);
+  if (!cart()) matVoxel.userData.uniforms.uVista.value = vista;
+  meshVoxel = new THREE.Mesh(geometriaMondo(), matVoxel);
   meshVoxel.frustumCulled = false;
   scene.add(meshVoxel);
 
@@ -136,7 +141,7 @@ function caricaPianeta(N, seed, nomeMappa) {
 
   if (spigoli) { scene.remove(spigoli); spigoli.geometry.dispose(); spigoli.material.dispose(); }
   spigoli = segnaSpigoli();
-  spigoli.visible = $('spigoli').checked;
+  spigoli.visible = $('spigoli').checked && !cart();
   scene.add(spigoli);
 
   matCursore = creaMaterialeCursore(world.N, world.R);
@@ -182,15 +187,20 @@ function segnaSpigoli() {
   return l;
 }
 
+function geometriaMondo() {
+  return cart() ? costruisciGeometriaCartesiana(world) : costruisciGeometria(world);
+}
+
 function ricostruisci() {
   const vecchia = meshVoxel.geometry;
-  meshVoxel.geometry = costruisciGeometria(world);
+  meshVoxel.geometry = geometriaMondo();
   vecchia.dispose();
   ricostruisciProps();
   aggiornaPannello();
 }
 
 function ricostruisciProps() {
+  if (cart()) return;   // i prop passano dalla deformazione della sfera
   for (const p of PROPS) {
     const geo = costruisciProps(world, p.id);
     const vecchia = meshProps.get(p.id);
@@ -226,6 +236,55 @@ function contaProps() {
  * e resta valido qualunque deformazione si aggiunga in futuro.
  */
 function punta(clientX, clientY) {
+  return cart() ? puntaCartesiano(clientX, clientY) : puntaSfera(clientX, clientY);
+}
+
+/** Nel reticolo cartesiano il puntamento è quello di sempre: floor(). */
+function puntaCartesiano(clientX, clientY) {
+  const raggio = preparaRaggio(clientX, clientY);
+  if (!raggio) return null;
+  const { o, d, t0, t1 } = raggio;
+  let prev = null, px = 0, py = 0, pz = 0;
+  for (let t = t0; t <= t1; t += 0.08) {
+    const x = Math.floor(o.x + d.x * t), y = Math.floor(o.y + d.y * t), z = Math.floor(o.z + d.z * t);
+    if (x === px && y === py && z === pz && prev) continue;
+    px = x; py = y; pz = z;
+    if (world.voxels.has(world.key(x, y, z))) {
+      // faccia d'ingresso: l'asse su cui lo scostamento dal centro è massimo
+      const fx = o.x + d.x * t - (x + 0.5), fy = o.y + d.y * t - (y + 0.5), fz = o.z + d.z * t - (z + 0.5);
+      const ax = Math.abs(fx), ay = Math.abs(fy), az = Math.abs(fz);
+      let place;
+      if (ax >= ay && ax >= az) place = { x: x + Math.sign(fx), y, z };
+      else if (ay >= az) place = { x, y: y + Math.sign(fy), z };
+      else place = { x, y, z: z + Math.sign(fz) };
+      if (world.solido(place.x, place.y, place.z)) place = prev;
+      return { hit: { x, y, z }, place };
+    }
+    if (world.solido(x, y, z)) return { hit: null, place: prev };
+    prev = { x, y, z };
+  }
+  return null;
+}
+
+function preparaRaggio(clientX, clientY) {
+  const rect = tela.getBoundingClientRect();
+  ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  const Rout = world.R + world.maxK + 3;
+  const b = o.dot(d), c = o.dot(o) - Rout * Rout;
+  const disc = b * b - c;
+  if (disc < 0) return null;
+  const sq = Math.sqrt(disc);
+  let t0 = -b - sq;
+  const t1 = -b + sq;
+  if (t1 < 0) return null;
+  if (t0 < 0) t0 = 0;
+  return { o, d, t0, t1 };
+}
+
+function puntaSfera(clientX, clientY) {
   const rect = tela.getBoundingClientRect();
   ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -280,8 +339,9 @@ function cellaBersaglio(rimuovi) {
   if (!bersaglio) return null;
   if (rimuovi) return bersaglio.hit;
   const p = bersaglio.place;
-  if (!p || p.k > world.maxK) return null;
-  return p;
+  if (!p) return null;
+  if (cart()) return Math.hypot(p.x + 0.5, p.y + 0.5, p.z + 0.5) > world.R + world.maxK ? null : p;
+  return p.k > world.maxK ? null : p;
 }
 
 function aggiornaCursore() {
@@ -289,7 +349,14 @@ function aggiornaCursore() {
   const c = cellaBersaglio(rimuovi);
   if (!c) { cursore.visible = false; return; }
   cursore.visible = true;
-  matCursore.uniforms.uCell.value.set(c.face, c.i, c.j, c.k);
+  if (cart()) {
+    cursore.position.set(c.x + 0.5, c.y + 0.5, c.z + 0.5);
+    cursore.scale.setScalar(1.04);
+  } else {
+    cursore.position.set(0, 0, 0);
+    cursore.scale.setScalar(1);
+    matCursore.uniforms.uCell.value.set(c.face, c.i, c.j, c.k);
+  }
   matCursore.uniforms.uColore.value.set(rimuovi ? 0xff5a4a : 0xffffff);
 }
 
@@ -316,25 +383,26 @@ tela.addEventListener('pointerup', (e) => {
   bersaglio = punta(e.clientX, e.clientY);
   const rimuovi = e.shiftKey ? modo !== 'rimuovi' : modo === 'rimuovi';
 
+  const chiave = (c) => (cart() ? world.key(c.x, c.y, c.z) : world.key(c.face, c.i, c.j, c.k));
+
   if (rimuovi) {
     // I prop stanno nella cella vuota sopra il terreno, cioè proprio dove
     // finirebbe un blocco nuovo: si tolgono prima loro, poi il voxel.
     const p = bersaglio && bersaglio.place;
-    if (p && world.props.delete(world.key(p.face, p.i, p.j, p.k))) ricostruisci();
+    if (p && !cart() && world.props.delete(chiave(p))) ricostruisci();
     else {
       const c = cellaBersaglio(true);
       if (!c) return;
-      world.set(c.face, c.i, c.j, c.k, 0);
+      world.voxels.delete(chiave(c));
       ricostruisci();
     }
   } else {
     const c = cellaBersaglio(false);
     if (!c) return;
-    if (pennello.tipo === 'prop') {
-      world.props.set(world.key(c.face, c.i, c.j, c.k),
-        { tipo: pennello.id, yaw: Math.random() * Math.PI * 2 });
+    if (pennello.tipo === 'prop' && !cart()) {
+      world.props.set(chiave(c), { tipo: pennello.id, yaw: Math.random() * Math.PI * 2 });
     } else {
-      world.set(c.face, c.i, c.j, c.k, pennello.id);
+      world.voxels.set(chiave(c), pennello.tipo === 'prop' ? 1 : pennello.id);
     }
     ricostruisci();
   }
@@ -348,6 +416,7 @@ tela.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /** Sparge vegetazione sul verde, per giudicare a colpo d'occhio. */
 function seminaProps() {
+  if (cart()) { avviso('I modelli 3D passano dalla deformazione della sfera: qui sono spenti.'); return; }
   const N = world.N;
   const quanti = Math.round(6 * N * N * 0.012);
   const scelte = ['albero', 'albero', 'cespuglio', 'roccia'];
@@ -372,6 +441,18 @@ function seminaProps() {
 function colonnaDiProva() {
   const c = cellaBersaglio(false) || cellaBersaglio(true);
   if (!c) { avviso('Punta prima un punto del pianeta.'); return; }
+  if (cart()) {
+    // Nel reticolo cartesiano "su" non è un asse: la colonna sale verso
+    // l'esterno e viene per forza una scala. È esattamente il costo di
+    // questa scelta, quindi vale la pena vederlo.
+    const d = new THREE.Vector3(c.x + 0.5, c.y + 0.5, c.z + 0.5).normalize();
+    for (let t = 0; t <= world.maxK; t++) {
+      const x = Math.floor(c.x + 0.5 + d.x * t), y = Math.floor(c.y + 0.5 + d.y * t), z = Math.floor(c.z + 0.5 + d.z * t);
+      world.voxels.set(world.key(x, y, z), t % 2 === 0 ? 8 : 10);
+    }
+    ricostruisci();
+    return;
+  }
   const base = world.has(c.face, c.i, c.j, c.k) ? c.k + 1 : c.k;
   for (let k = base; k <= world.maxK; k++) {
     world.set(c.face, c.i, c.j, k, (k - base) % 2 === 0 ? 8 : 10);
@@ -393,6 +474,7 @@ function avviso(t) {
 }
 
 function aggiornaPannello(tGen) {
+  if (cart()) return pannelloCartesiano(tGen);
   const s = world.stats();
   $('vN').textContent = s.N;
   $('vR').textContent = s.R.toFixed(1);
@@ -403,8 +485,25 @@ function aggiornaPannello(tGen) {
   $('vAltezza').textContent = s.maxK;
   $('vDist').textContent = pct(s.distorsionePerBlocco);
   $('vSvas').textContent = `+${pct(s.svasaturaTotale)}`;
+  $('vDisall').textContent = '0° (griglia allineata)';
   $('vDist').className = s.distorsionePerBlocco > 0.045 ? 'val alto' : 'val';
   if (tGen != null) $('vGen').textContent = `${tGen.toFixed(0)} ms`;
+}
+
+function pannelloCartesiano(tGen) {
+  const s = world.stats();
+  $('vN').textContent = '—';
+  $('vR').textContent = s.R.toFixed(1);
+  $('vCelle').textContent = '—';
+  const facce = meshVoxel?.geometry.userData.count ?? 0;
+  $('vVoxel').textContent = `${facce.toLocaleString('it-IT')} (${(facce * 2).toLocaleString('it-IT')} △)`;
+  $('vProps').textContent = '— (spenti)';
+  $('vAltezza').textContent = s.maxK;
+  $('vDist').textContent = '0.0%';
+  $('vDist').className = 'val';
+  $('vSvas').textContent = '0.0%';
+  if (tGen != null) $('vGen').textContent = `${tGen.toFixed(0)} ms`;
+  $('vDisall').textContent = `${s.disallineamentoMedio.toFixed(1)}° medio · ${s.disallineamentoMax}° max`;
 }
 
 function costruisciUI() {
@@ -426,6 +525,21 @@ function costruisciUI() {
   const ricarica = () => caricaPianeta(+selT.value, +$('seme').value, selM.value);
   selT.addEventListener('change', ricarica);
   selM.addEventListener('change', ricarica);
+
+  $('tipo').addEventListener('change', (e) => {
+    tipoMondo = e.target.value;
+    // mappatura e viste della distorsione descrivono solo il cubed sphere
+    for (const id of ['mappa', 'vista']) $(id).disabled = cart();
+    $('notaTipo').textContent = cart()
+      ? 'Reticolo cartesiano: ogni voxel è un cubo perfetto, distorsione zero. '
+        + 'Il prezzo è l\'allineamento — le facce restano parallele agli assi mentre '
+        + 'la gravità punta al centro, quindi la superficie diventa una scalinata. '
+        + 'I modelli 3D qui sono spenti.'
+      : 'Cubed sphere: la griglia segue la gravità ovunque, e paga con gli otto '
+        + 'mulinelli agli spigoli del cubo.';
+    if (cart()) { $('vista').value = '0'; vista = 0; $('legenda').style.display = 'none'; }
+    ricarica();
+  });
 
   $('vista').addEventListener('change', (e) => {
     vista = +e.target.value;
@@ -536,6 +650,11 @@ function loop() {
 addEventListener('error', (e) => {
   const el = document.getElementById('crash');
   if (!el) return;
+  // Solo i fallimenti che contano: una risorsa che non arriva, o l'app che
+  // non è mai partita. Un errore isolato a scena avviata non merita un
+  // riquadro rosso in faccia.
+  const risorsa = e.target && e.target !== window;
+  if (!risorsa && window.gvx) return;
   el.style.display = 'block';
   el.textContent = `Errore: ${e.message || e}\n\nSe è appena stata pubblicata una versione nuova, ricarica con Ctrl+Shift+R.`;
 });

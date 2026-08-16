@@ -190,6 +190,47 @@ export function creaMaterialeVoxel(N, R) {
   return mat;
 }
 
+/**
+ * Materiale del pianeta cartesiano: nessuna deformazione, i cubi sono cubi.
+ * Il vertex shader qui non fa altro che spostare il quad sulla cella giusta —
+ * ed è esattamente il punto: zero matematica, zero distorsione.
+ */
+export function creaMaterialeCubo() {
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const uniforms = { uGap: { value: 0 }, uAO: { value: 1 } };
+  mat.userData.uniforms = uniforms;
+
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec3  aPos;
+        attribute float aDir;
+        attribute vec3  aColor;
+        attribute vec4  aOcc;
+        uniform float uGap;
+        uniform float uAO;
+        varying vec3 vGvxCol;
+        ${QUAD}`)
+      .replace('#include <beginnormal_vertex>', /* glsl */`
+        vec3 gvxL, gvxNl; gvxQuad(aDir, position.xy, gvxL, gvxNl);
+        gvxL *= 1.0 - uGap;
+        vec3 objectNormal = gvxNl;
+      `)
+      .replace('#include <begin_vertex>', /* glsl */`
+        vec3 transformed = aPos + 0.5 + gvxL;
+        float occ = position.x < 0.0
+          ? (position.y < 0.0 ? aOcc.x : aOcc.w)
+          : (position.y < 0.0 ? aOcc.y : aOcc.z);
+        vGvxCol = aColor * mix(1.0, occ, uAO);
+      `);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGvxCol;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vGvxCol;');
+  };
+  return mat;
+}
+
 /** Il quad unitario che viene istanziato una volta per faccia esposta. */
 export function geometriaQuad() {
   const g = new THREE.BufferGeometry();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GalaxyVoxel — sandbox di cubi su pianeti sferici</title>
 <meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, con cubed sphere e deformazione nel vertex shader.">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=8">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%235aa84f'/><rect x='13' y='1' width='6' height='6' fill='%23d6503c'/></svg>">
 </head>
 <body>
@@ -21,7 +21,14 @@
   <div class="corpo">
 
     <section>
-      <label class="etichetta" for="taglia">Taglia del pianeta</label>
+      <label class="etichetta" for="tipo">Tipo di mondo</label>
+      <select id="tipo">
+        <option value="sfera">Cubed sphere — griglia sulla sfera</option>
+        <option value="cartesiano">Reticolo cartesiano — cubi perfetti</option>
+      </select>
+      <p class="nota" id="notaTipo">Cubed sphere: la griglia segue la gravità ovunque, e paga con gli otto mulinelli agli spigoli del cubo.</p>
+
+      <label class="etichetta" for="taglia" style="margin-top:11px">Taglia del pianeta</label>
       <select id="taglia"></select>
       <label class="etichetta" for="mappa" style="margin-top:11px">Mappatura cubo → sfera</label>
       <select id="mappa"></select>
@@ -57,6 +64,7 @@
       <div><span class="lab">Altezza costruibile</span><span class="val" id="vAltezza">–</span></div>
       <div><span class="lab">Distorsione/blocco</span><span class="val" id="vDist">–</span></div>
       <div><span class="lab">Svasatura in cima</span><span class="val" id="vSvas">–</span></div>
+      <div><span class="lab">Griglia vs gravità</span><span class="val" id="vDisall">–</span></div>
       <div><span class="lab">Generazione · FPS</span><span class="val"><span id="vGen">–</span> · <span id="vFps">–</span></span></div>
     </section>
 
@@ -125,6 +133,6 @@
   }
 }
 </script>
-<script type="module" src="src/main.js?v=6"></script>
+<script type="module" src="src/main.js?v=8"></script>
 </body>
 </html>

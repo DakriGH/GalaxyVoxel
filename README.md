@@ -116,6 +116,32 @@ Morale, e vale oltre questo progetto: **misurare nello spazio in cui si guarda, 
 render**. Ho passato tre versioni a ottimizzare medie su una superficie curva senza mai aprire
 un'immagine. La media era la statistica sbagliata e lo spazio era quello sbagliato.
 
+### 1d. La domanda vera: si può avere un pianeta di cubi PERFETTI?
+
+Sì. E il vincolo di Eulero non lo vieta — vieta un'altra cosa. Nel repo ci sono ora **due mondi**,
+selezionabili dal pannello, perché la risposta onesta è un **trilemma**: di queste tre proprietà se
+ne possono avere due, mai tre.
+
+1. **cubi perfetti** — angoli retti, lati uguali, stessa dimensione ovunque
+2. **griglia allineata alla gravità** — il "su" dei blocchi coincide col "su" del pianeta
+3. **forma sferica**
+
+| | 1 | 2 | 3 | cosa si paga (misurato) |
+|---|---|---|---|---|
+| **Cubed sphere** (`src/planet.js`) | ✗ | ✓ | ✓ | otto mulinelli a 120° agli spigoli del cubo; 0.9° di sbieco medio |
+| **Reticolo cartesiano** (`src/cartesiano.js`) | ✓ | ✗ | ✓ | griglia contro gravità: **31.9° medio, 54.7° max**. Tutta la superficie è una scalinata, e una torre "dritta" viene una scala se non nei sei punti dove un asse buca la sfera |
+| **Griglia ad anelli** (non implementata) | ✓ | ✓ | ✓ | rinuncia all'adiacenza regolare: **il 90% delle fasce ha giunzioni a T**, quindi i muri fanno scalino di continuo, e i due poli degenerano |
+| **Pianeta cubo** a 6 facce piatte | ✓ | ✓ | ✗ | non è una sfera: sei mondi piatti con la gravità che scatta ai dodici spigoli |
+
+Il vincolo di Eulero (`Σ(4−grado) = 8`) colpisce solo la prima riga, cioè le griglie di quadrilateri
+**conformi e disposte sulla sfera**. Le altre tre lo aggirano cambiando ipotesi — e ognuna paga
+altrove. Non c'è una riga senza croci: è una scelta di progetto, non un problema da risolvere.
+
+Il reticolo cartesiano è quello con **distorsione esattamente zero**, non "quasi": è lo stesso
+reticolo di Minecraft, e la sfera è soltanto la forma ritagliata dentro. Vale la pena guardarlo
+prima di decidere, perché il suo costo — la scalinata — si vede all'istante e non si legge nei
+numeri.
+
 ### 2. Distorsione radiale → accettata e legata alla taglia
 
 Una cella larga `w` al suolo è larga `w·r/R` a raggio `r`: una torre svasa salendo. Non si elimina.
@@ -180,6 +206,7 @@ src/planet.js   la matematica del cubed sphere — l'unica fonte di verità sull
 src/shader.js   la sua gemella GLSL: la funzione di deformazione condivisa da tutto
 src/world.js    memoria dei voxel (Map con chiave impacchettata) e generazione del terreno
 src/mesher.js   dai voxel ai buffer d'istanza, una faccia alla volta, con occlusione
+src/cartesiano.js  il pianeta a reticolo cartesiano: cubi perfetti, zero distorsione
 src/props.js    i modelli 3D, generati a codice: cassa, albero, lampione, cespuglio, roccia, arco
 src/main.js     scena, camera orbitale, puntamento, pannello
 test/planet.test.mjs       bordi fra facce, inversa di Newton, patto di ogni mappatura

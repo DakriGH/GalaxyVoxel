@@ -62,6 +62,61 @@ function tinta(face, i, j, k) {
   return 0.955 + ((n >>> 0) / 4294967295) * 0.09;
 }
 
+// Le sei direzioni nel reticolo cartesiano. Stessa tabella di DIR, ma in
+// assi del mondo: e1 × e2 = normale, così il winding resta coerente.
+const CART = [
+  { p: [1, 0, 0], e1: [0, 1, 0], e2: [0, 0, 1] },
+  { p: [-1, 0, 0], e1: [0, 0, 1], e2: [0, 1, 0] },
+  { p: [0, 1, 0], e1: [0, 0, 1], e2: [1, 0, 0] },
+  { p: [0, -1, 0], e1: [1, 0, 0], e2: [0, 0, 1] },
+  { p: [0, 0, 1], e1: [1, 0, 0], e2: [0, 1, 0] },
+  { p: [0, 0, -1], e1: [0, 1, 0], e2: [1, 0, 0] },
+];
+
+/** Il pianeta cartesiano: stesse facce esposte, senza nessuna deformazione. */
+export function costruisciGeometriaCartesiana(world) {
+  const c = { x: 0, y: 0, z: 0 };
+  const pos = [], dir = [], col = [], occ = [];
+  const pieno = (x, y, z, s) => world.solido(x + s[0], y + s[1], z + s[2]);
+
+  for (const [key, id] of world.voxels) {
+    world.decodifica(key, c);
+    for (let d = 0; d < 6; d++) {
+      const P = CART[d];
+      if (pieno(c.x, c.y, c.z, P.p)) continue;
+      const o = [1, 1, 1, 1];
+      for (let a = 0; a < 4; a++) {
+        const [s1, s2] = ANGOLI[a];
+        const l1 = pieno(c.x, c.y, c.z, [P.p[0] + s1 * P.e1[0], P.p[1] + s1 * P.e1[1], P.p[2] + s1 * P.e1[2]]);
+        const l2 = pieno(c.x, c.y, c.z, [P.p[0] + s2 * P.e2[0], P.p[1] + s2 * P.e2[1], P.p[2] + s2 * P.e2[2]]);
+        const ang = pieno(c.x, c.y, c.z, [
+          P.p[0] + s1 * P.e1[0] + s2 * P.e2[0],
+          P.p[1] + s1 * P.e1[1] + s2 * P.e2[1],
+          P.p[2] + s1 * P.e1[2] + s2 * P.e2[2]]);
+        o[a] = OCC[l1 && l2 ? 3 : (l1 ? 1 : 0) + (l2 ? 1 : 0) + (ang ? 1 : 0)];
+      }
+      pos.push(c.x, c.y, c.z);
+      dir.push(d);
+      const k = colore(id), t = tinta(0, c.x, c.y, c.z);
+      col.push(k.r * t, k.g * t, k.b * t);
+      occ.push(o[0], o[1], o[2], o[3]);
+    }
+  }
+
+  if (!quadRef) quadRef = geometriaQuad();
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = quadRef.index;
+  for (const n of ['position', 'normal', 'uv']) geo.setAttribute(n, quadRef.attributes[n]);
+  geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('aDir', new THREE.InstancedBufferAttribute(new Float32Array(dir), 1));
+  geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(new Float32Array(col), 3));
+  geo.setAttribute('aOcc', new THREE.InstancedBufferAttribute(new Float32Array(occ), 4));
+  geo.instanceCount = dir.length;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), world.R + world.maxK + 8);
+  geo.userData.count = dir.length;
+  return geo;
+}
+
 export function costruisciGeometria(world) {
   const N = world.N;
   const tmp = { face: 0, i: 0, j: 0 };
