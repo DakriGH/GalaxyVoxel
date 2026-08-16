@@ -124,7 +124,7 @@ export function costruisciGeometriaCartesiana(world) {
  * TUTTE e quattro le figlie sono piene; quella inferiore di una figlia è
  * coperta se la madre è piena.
  */
-export function costruisciGeometriaGusci(world) {
+export function costruisciGeometriaGusci(world, faccia = null) {
   const c = { face: 0, i: 0, j: 0, t: 0 };
   const nb = { face: 0, i: 0, j: 0 };
   const figli = [];
@@ -132,6 +132,7 @@ export function costruisciGeometriaGusci(world) {
 
   for (const [key, id] of world.voxels) {
     world.decodifica(key, c);
+    if (faccia !== null && c.face !== faccia) continue;
     const m = world.livelloDi(c.t);
     const N = 16 << m;
 

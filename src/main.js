@@ -15,7 +15,7 @@ import {
   creaMaterialeVoxel, creaMaterialeCubo, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
 
-export const VERSIONE = 'v9 · 16-08-2026';
+export const VERSIONE = 'v10 · 16-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -69,6 +69,10 @@ scene.add(controluce);
 let world = null;
 let matVoxel = null;
 let meshVoxel = null;
+let meshFacce = [];        // gusci: una mesh per faccia del cubo
+let meshNucleo = null;     // gusci: il nucleo cartesiano scavabile
+let matNucleo = null;
+let cursoreCart = null;    // cursore per le celle del nucleo
 let matProp = null;
 const meshProps = new Map();  // tipo -> Mesh
 let nucleo = null;
@@ -112,6 +116,11 @@ function caricaPianeta(N, seed, nomeMappa) {
   const tGen = performance.now() - t0;
 
   if (meshVoxel) { scene.remove(meshVoxel); meshVoxel.geometry.dispose(); }
+  for (const mf of meshFacce) { scene.remove(mf); mf.geometry.dispose(); }
+  meshFacce = [];
+  if (meshNucleo) { scene.remove(meshNucleo); meshNucleo.geometry.dispose(); meshNucleo = null; }
+  if (matNucleo) { matNucleo.dispose(); matNucleo = null; }
+  if (cursoreCart) { scene.remove(cursoreCart); cursoreCart.material.dispose(); cursoreCart = null; }
   if (matVoxel) matVoxel.dispose();
   for (const m of meshProps.values()) { scene.remove(m); m.geometry.dispose(); }
   meshProps.clear();
@@ -125,18 +134,44 @@ function caricaPianeta(N, seed, nomeMappa) {
   matVoxel.userData.uniforms.uGap.value = gap;
   matVoxel.userData.uniforms.uAO.value = $('ao').checked ? 1 : 0;
   if (!cart()) matVoxel.userData.uniforms.uVista.value = vista;
-  meshVoxel = new THREE.Mesh(geometriaMondo(), matVoxel);
-  meshVoxel.frustumCulled = false;
-  scene.add(meshVoxel);
+
+  if (gusci()) {
+    // una mesh per faccia: un blocco piazzato ricostruisce 1/6 del pianeta,
+    // non tutto — e il nucleo scavabile vive in una mesh sua
+    meshVoxel = null;
+    for (let f = 0; f < 6; f++) {
+      const mf = new THREE.Mesh(costruisciGeometriaGusci(world, f), matVoxel);
+      mf.frustumCulled = false;
+      meshFacce.push(mf);
+      scene.add(mf);
+    }
+    matNucleo = creaMaterialeCubo();
+    meshNucleo = new THREE.Mesh(costruisciGeometriaCartesiana(adattatoreNucleo()), matNucleo);
+    meshNucleo.frustumCulled = false;
+    scene.add(meshNucleo);
+    cursoreCart = new THREE.LineSegments(geometriaBordiCubo(),
+      new THREE.LineBasicMaterial({ color: 0xffffff }));
+    cursoreCart.visible = false;
+    scene.add(cursoreCart);
+  } else {
+    meshVoxel = new THREE.Mesh(geometriaMondo(), matVoxel);
+    meshVoxel.frustumCulled = false;
+    scene.add(meshVoxel);
+  }
 
   matProp = creaMaterialeProp(world.N, world.R);
   matProp.userData.uniforms.uPiega.value = piega;
 
-  nucleo = new THREE.Mesh(
-    new THREE.SphereGeometry(world.coreR, 64, 48),
-    new THREE.MeshLambertMaterial({ color: 0x3a3038 }),
-  );
-  scene.add(nucleo);
+  // La sfera scura di cortesia serve solo ai mondi senza roccia implicita:
+  // nel mondo a gusci coprirebbe lo scavo verso il cuore.
+  nucleo = null;
+  if (!gusci()) {
+    nucleo = new THREE.Mesh(
+      new THREE.SphereGeometry(world.coreR, 64, 48),
+      new THREE.MeshLambertMaterial({ color: 0x3a3038 }),
+    );
+    scene.add(nucleo);
+  }
 
   alone = new THREE.Mesh(
     new THREE.SphereGeometry(world.R * 1.11 + world.maxK, 48, 36),
@@ -200,13 +235,59 @@ function segnaSpigoli() {
   return l;
 }
 
+/** Il nucleo visto dal mesher cartesiano di v8: stessa interfaccia. */
+function adattatoreNucleo() {
+  return {
+    voxels: world.nucleo,
+    decodifica: (k, o) => world.decodificaCart(k, o),
+    solido: (x, y, z) => world.solidoCart(x, y, z),
+    R: world.R0, maxK: 2,
+  };
+}
+
+function contaFacce() {
+  if (!gusci()) return meshVoxel?.geometry.userData.count ?? 0;
+  let n = meshNucleo?.geometry.userData.count ?? 0;
+  for (const mf of meshFacce) n += mf.geometry.userData.count;
+  return n;
+}
+
+/** Ricostruisce solo le facce toccate (null = tutte); -1 è il nucleo. */
+function ricostruisciGusci(facce) {
+  const lista = facce ? [...facce] : [0, 1, 2, 3, 4, 5, -1];
+  for (const f of lista) {
+    if (f === -1) {
+      const v = meshNucleo.geometry;
+      meshNucleo.geometry = costruisciGeometriaCartesiana(adattatoreNucleo());
+      v.dispose();
+    } else {
+      const v = meshFacce[f].geometry;
+      meshFacce[f].geometry = costruisciGeometriaGusci(world, f);
+      v.dispose();
+    }
+  }
+  aggiornaPannello();
+}
+
+/**
+ * Un ritocco vicino al bordo di una faccia cambia l'occlusione anche sulla
+ * faccia adiacente: in quel caso si ricostruisce tutto.
+ */
+function spandiBordo(c, facce) {
+  if (c.cart) return facce;
+  const N = world.Ndi(c.t);
+  if (c.i <= 1 || c.j <= 1 || c.i >= N - 2 || c.j >= N - 2) return null;
+  return facce;
+}
+
 function geometriaMondo() {
   if (cart()) return costruisciGeometriaCartesiana(world);
   if (gusci()) return costruisciGeometriaGusci(world);
   return costruisciGeometria(world);
 }
 
-function ricostruisci() {
+function ricostruisci(facce) {
+  if (gusci()) { ricostruisciGusci(facce === undefined ? null : facce); return; }
   const vecchia = meshVoxel.geometry;
   meshVoxel.geometry = geometriaMondo();
   vecchia.dispose();
@@ -267,28 +348,31 @@ function puntaGusci(clientX, clientY) {
   const raggio = preparaRaggio(clientX, clientY);
   if (!raggio) return null;
   const { o, d, t0, t1 } = raggio;
-  const cel = { face: 0, i: 0, j: 0, t: 0, m: 0 };
+  const cel = { face: 0, i: 0, j: 0, t: 0, m: 0, cart: false, x: 0, y: 0, z: 0 };
+  const solida = (c) => (c.cart ? world.solidoCart(c.x, c.y, c.z) : world.solido(c.face, c.i, c.j, c.t));
+  const copia = (c) => (c.cart
+    ? { cart: true, x: c.x, y: c.y, z: c.z }
+    : { cart: false, face: c.face, i: c.i, j: c.j, t: c.t });
   const pienaIn = (s) => {
     const c = world.cellaDaMondo(o.x + d.x * s, o.y + d.y * s, o.z + d.z * s, cel);
-    return c ? world.solido(c.face, c.i, c.j, c.t) : true;
+    return c ? solida(c) : true;
   };
   let prevS = -1;
   for (let s = t0; s <= t1; s += 0.08) {
     const c = world.cellaDaMondo(o.x + d.x * s, o.y + d.y * s, o.z + d.z * s, cel);
     if (!c) break;
-    if (world.voxels.has(world.key(c.face, c.i, c.j, c.t)) || world.solido(c.face, c.i, c.j, c.t)) {
-      const colpita = world.voxels.has(world.key(c.face, c.i, c.j, c.t))
-        ? { face: c.face, i: c.i, j: c.j, t: c.t } : null;
+    if (solida(c)) {
+      const colpita = copia(c);
       if (prevS < 0) return { hit: colpita, place: null };
-      // bisezione: lo vuoto, hi pieno
+      // bisezione fra l'ultimo campione vuoto e il primo pieno: converge
+      // sul punto d'ingresso, qualunque sia il livello (o il nucleo)
       let lo = prevS, hi = s;
       for (let n = 0; n < 18; n++) {
         const mid = (lo + hi) / 2;
         if (pienaIn(mid)) hi = mid; else lo = mid;
       }
       const p = world.cellaDaMondo(o.x + d.x * lo, o.y + d.y * lo, o.z + d.z * lo, cel);
-      const place = p && !world.solido(p.face, p.i, p.j, p.t)
-        ? { face: p.face, i: p.i, j: p.j, t: p.t } : null;
+      const place = p && !solida(p) ? copia(p) : null;
       return { hit: colpita, place };
     }
     prevS = s;
@@ -398,19 +482,28 @@ function cellaBersaglio(rimuovi) {
   const p = bersaglio.place;
   if (!p) return null;
   if (cart()) return Math.hypot(p.x + 0.5, p.y + 0.5, p.z + 0.5) > world.R + world.maxK ? null : p;
-  if (gusci()) return p.t > world.maxT ? null : p;
+  if (gusci()) return !p.cart && p.t > world.maxT ? null : p;
   return p.k > world.maxK ? null : p;
 }
 
 function aggiornaCursore() {
   const rimuovi = modo === 'rimuovi';
   const c = cellaBersaglio(rimuovi);
-  if (!c) { cursore.visible = false; return; }
+  if (!c) { cursore.visible = false; if (cursoreCart) cursoreCart.visible = false; return; }
   cursore.visible = true;
   if (cart()) {
     cursore.position.set(c.x + 0.5, c.y + 0.5, c.z + 0.5);
     cursore.scale.setScalar(1.04);
   } else if (gusci()) {
+    if (c.cart) {
+      cursore.visible = false;
+      cursoreCart.visible = true;
+      cursoreCart.position.set(c.x + 0.5, c.y + 0.5, c.z + 0.5);
+      cursoreCart.scale.setScalar(1.04);
+      cursoreCart.material.color.set(rimuovi ? 0xff5a4a : 0xffffff);
+      return;
+    }
+    if (cursoreCart) cursoreCart.visible = false;
     cursore.position.set(0, 0, 0);
     cursore.scale.setScalar(1);
     matCursore.uniforms.uN.value = world.Ndi(c.t);
@@ -458,18 +551,21 @@ tela.addEventListener('pointerup', (e) => {
     else {
       const c = cellaBersaglio(true);
       if (!c) return;
-      world.voxels.delete(chiave(c));
-      ricostruisci();
+      if (gusci()) ricostruisci(spandiBordo(c, world.scava(c)));
+      else { world.voxels.delete(chiave(c)); ricostruisci(); }
     }
   } else {
     const c = cellaBersaglio(false);
     if (!c) return;
     if (pennello.tipo === 'prop' && !cart() && !gusci()) {
       world.props.set(chiave(c), { tipo: pennello.id, yaw: Math.random() * Math.PI * 2 });
+      ricostruisci();
+    } else if (gusci()) {
+      ricostruisci(spandiBordo(c, world.metti(c, pennello.id)));
     } else {
       world.voxels.set(chiave(c), pennello.tipo === 'prop' ? 1 : pennello.id);
+      ricostruisci();
     }
-    ricostruisci();
   }
 
   bersaglio = punta(e.clientX, e.clientY);
@@ -507,6 +603,7 @@ function colonnaDiProva() {
   const c = cellaBersaglio(false) || cellaBersaglio(true);
   if (!c) { avviso('Punta prima un punto del pianeta.'); return; }
   if (gusci()) {
+    if (c.cart) { avviso('Nel nucleo non si alzano torri: siamo al centro.'); return; }
     // Sale riempiendo TUTTI i discendenti della colonna: al guscio di
     // raddoppio il blocco prosegue come 2×2 blocchi più fini — la torre
     // resta della stessa larghezza fisica, per sempre.
@@ -519,7 +616,7 @@ function colonnaDiProva() {
           (t - c.t) % 2 === 0 ? 8 : 10);
       }
     }
-    ricostruisci();
+    ricostruisci(spandiBordo(c, new Set([c.face])));
     return;
   }
   if (cart()) {
@@ -574,13 +671,13 @@ function aggiornaPannello(tGen) {
 
 function pannelloGusci(tGen) {
   const s = world.stats();
-  const facce = meshVoxel?.geometry.userData.count ?? 0;
+  const facce = contaFacce();
   $('vN').textContent = `${s.N} (livello ${s.m})`;
   $('vR').textContent = s.R.toFixed(1);
   $('vCelle').textContent = (6 * s.N * s.N).toLocaleString('it-IT') + ' al suolo';
   $('vVoxel').textContent = `${facce.toLocaleString('it-IT')} (${(facce * 2).toLocaleString('it-IT')} △)`;
-  $('vProps').textContent = '— (dopo)';
-  $('vAltezza').textContent = `${s.maxK} strati`;
+  $('vProps').textContent = `nucleo: ${world.nucleo.size} materializzati`;
+  $('vAltezza').textContent = `${s.maxK} strati · scavo fino al centro`;
   $('vDist').textContent = `cella ${s.larghezzaMin.toFixed(2)}–${s.larghezzaMax.toFixed(2)}`;
   $('vDist').className = 'val';
   $('vSvas').textContent = `si divide in 4 fra +${s.alRaddoppio} strati`;
@@ -785,7 +882,7 @@ loop();
 // Gancio di ispezione: comodo dalla console del browser per frugare nello
 // stato senza ricompilare niente.
 window.gvx = {
-  THREE, renderer, scene, camera, controls, caricaPianeta, punta, planet,
+  THREE, renderer, scene, camera, controls, caricaPianeta, punta, planet, ricostruisci,
   get world() { return world; },
   get mesh() { return meshVoxel; },
   disegna() { renderer.render(scene, camera); },

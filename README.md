@@ -201,6 +201,22 @@ convergenza indipendente):
   cono, disco, toro, filo…) con priorità; a pari priorità i vettori si sommano e si normalizza.
   È il progetto di riferimento per «gravità bizzarre e custom»: campo separato dalla griglia.
 
+### 1f. Oltre Blocky Planet: pianeta pieno, cuore, laghi sui vertici (v10)
+
+Blocky Planet ha tre debolezze documentate nel suo stesso devlog, e la v10 le affronta tutte:
+
+| Blocky Planet | GalaxyVoxel v10 |
+|---|---|
+| **nucleo cavo** (i gusci interni, più piccoli di un chunk, restano vuoti) | **pianeta pieno e scavabile fino al centro**: il mantello è *roccia implicita* — solida senza essere generata, materializzata in voxel veri solo quando uno scavo la espone (memoria zero, scavo O(1)). Sotto `r = R₀` i gusci degenererebbero: lì il mondo passa a un piccolo **reticolo cartesiano** cucito a una profondità dove la cucitura non si vede. Al centro esatto: **il cuore del pianeta**, circondato dal mantello di magma |
+| **agli 8 angoli le strutture «si avvolgono su sé stesse»** | **gli 8 vertici sono laghi**: il generatore abbassa il terreno sotto il livello del mare esattamente sulle diagonali `(±1,±1,±1)/√3` e l'acqua copre il mulinello. Il difetto topologico resta (Eulero), ma non c'è più una griglia da guardare, né un posto dove costruirci sopra per sbaglio |
+| griglia **pre-distorta equal-area** | mappatura **quasi-conforme ottimizzata**: celle quadrate (sbieco medio 0.9°), non solo di pari area |
+| chunk 16³ | mesh **per faccia del cubo** + mesh del nucleo: un ritocco ricostruisce ~1/6 del pianeta (i chunk veri restano il passo successivo) |
+
+Il test `gusci.test.mjs` scava una galleria dalla superficie al centro e verifica l'invariante che
+non perdona: **ogni cella scavata è circondata solo da celle esplicite, scavate o genuinamente
+vuote — mai da roccia implicita non materializzata** (che il mesher non disegnerebbe: un buco nel
+mondo). E verifica che tutti e 8 i vertici siano coperti d'acqua.
+
 ### 2. Distorsione radiale → accettata e legata alla taglia (mondo a N fisso)
 
 Una cella larga `w` al suolo è larga `w·r/R` a raggio `r`: una torre svasa salendo. Non si elimina.

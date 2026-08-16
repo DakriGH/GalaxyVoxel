@@ -5,7 +5,9 @@
 // LIMITATA per sempre, torri di larghezza costante.
 
 import { MondoGusci, N0 } from '../src/gusci.js';
-import { cellCenter, impostaMappa } from '../src/planet.js';
+import { cellCenter, impostaMappa, neighbor } from '../src/planet.js';
+
+const neighborDi = (w, f, i, j, di, dj, N, tmp) => neighbor(f, i, j, di, dj, N, tmp);
 
 let falliti = 0;
 const ok = (c, m) => { if (!c) { console.error('  ✗', m); falliti++; } };
@@ -131,6 +133,75 @@ const w = new MondoGusci({ m: 2, seed: 1337 });
     }
   }
   console.log('crosta interamente dentro la banda del suolo: ok');
+}
+
+// ------------------------- lo scavo fino al centro, senza buchi nel mondo
+{
+  const wS = new MondoGusci({ m: 1, seed: 3 });
+  // scava una galleria radiale dal punto piu' alto della faccia 4 fino
+  // dentro il nucleo cartesiano
+  const N = wS.N, i0 = N >> 1, j0 = N >> 1;
+  const dir = [0, 0, 1];
+  let scavate = 0, cart = 0;
+  for (let r = wS.R + 2; r > 0.6; r -= 0.5) {
+    const c = wS.cellaDaMondo(dir[0] * r, dir[1] * r, dir[2] * r);
+    if (!c) continue;
+    const solida = c.cart ? wS.solidoCart(c.x, c.y, c.z) : wS.solido(c.face, c.i, c.j, c.t);
+    if (!solida) continue;
+    wS.scava(c.cart ? { cart: true, x: c.x, y: c.y, z: c.z }
+      : { cart: false, face: c.face, i: c.i, j: c.j, t: c.t });
+    scavate++;
+    if (c.cart) cart++;
+  }
+  ok(scavate > wS.tSuolo * 0.7, `galleria troppo corta: ${scavate} celle scavate`);
+  ok(cart > 3, `il nucleo cartesiano non è stato raggiunto (${cart} celle)`);
+  ok(wS.nucleo.size > 0, 'nessuna cella del nucleo materializzata');
+
+  // INVARIANTE: ogni cella scavata è circondata solo da celle esplicite,
+  // scavate, o genuinamente vuote — mai da roccia implicita non
+  // materializzata (che il mesher non disegnerebbe: buco nel mondo)
+  let nudi = 0;
+  const tmp = { face: 0, i: 0, j: 0 };
+  for (const k of wS.scavati) {
+    const c = wS.decodifica(k);
+    const controlla = (f, i, j, t) => {
+      const kk = wS.key(f, i, j, t);
+      if (wS.implicito(f, i, j, t) && !wS.voxels.has(kk) && !wS.scavati.has(kk)) nudi++;
+    };
+    const Nc = wS.Ndi(c.t);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const q = neighborDi(wS, c.face, c.i, c.j, di, dj, Nc, tmp);
+      controlla(q.face, q.i, q.j, c.t);
+    }
+    for (const su of wS.sopra(c.face, c.i, c.j, c.t)) controlla(su.face, su.i, su.j, su.t);
+    const giu = wS.sotto(c.face, c.i, c.j, c.t);
+    if (giu) controlla(giu.face, giu.i, giu.j, giu.t);
+  }
+  ok(nudi === 0, `${nudi} celle di roccia implicita esposte ma non materializzate: buchi nel mondo`);
+  console.log(`galleria fino al centro: ${scavate} celle scavate (${cart} nel nucleo), nessun buco: ok`);
+
+  // il cuore del pianeta esiste ed e' d'oro
+  let cuore = 0;
+  for (const [, id] of wS.nucleo) if (id === 10) cuore++;
+  console.log(`celle del nucleo materializzate: ${wS.nucleo.size}, di cui cuore: ${cuore}`);
+}
+
+// --------------------------------- i laghi sugli 8 vertici del cubo
+{
+  const wL = new MondoGusci({ m: 2, seed: 1337 });
+  const S = Math.sqrt(1 / 3);
+  let laghi = 0;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    const c = wL.cellaDaMondo(sx * S * wL.R, sy * S * wL.R, sz * S * wL.R);
+    // cerca acqua nella colonna del vertice, fra il suolo e il mare
+    let acqua = false;
+    for (let k = -6; k <= 0; k++) {
+      if (wL.voxels.get(wL.key(c.face, c.i, c.j, wL.tSuolo + k)) === 9) acqua = true;
+    }
+    if (acqua) laghi++;
+  }
+  ok(laghi === 8, `solo ${laghi}/8 vertici del cubo sono coperti dall'acqua`);
+  console.log(`laghi sugli 8 vertici del cubo: ${laghi}/8 ok`);
 }
 
 console.log(falliti ? `\n${falliti} VERIFICHE FALLITE` : '\nTutto a posto.');

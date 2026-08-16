@@ -24,8 +24,28 @@
 // Indirizzo di una cella: (face, i, j, t) dove t è il guscio ASSOLUTO
 // (raggio r = R₀ + t, spessore 1 sempre) e i,j vivono alla risoluzione
 // del livello del guscio: N(m) = N₀·2^m per r ∈ [R₀·2^m, R₀·2^(m+1)).
+//
+// TRE MIGLIORIE rispetto a Blocky Planet (il prior art più vicino):
+//
+// 1. PIANETA PIENO E SCAVABILE FINO AL CENTRO (loro hanno il nucleo cavo).
+//    Il mantello non viene generato: è ROCCIA IMPLICITA — solida finché
+//    nessuno la tocca, materializzata in voxel veri solo quando uno scavo
+//    la espone. Memoria zero finché non scavi, scavo O(1) per blocco.
+//    Sotto r = R₀ i gusci degenererebbero: lì il mondo passa a un piccolo
+//    RETICOLO CARTESIANO (~4200 celle), cucito ai gusci a una profondità
+//    dove la cucitura non si vede. Al centro esatto: il cuore del pianeta.
+//
+// 2. GLI 8 VERTICI DEL CUBO DIVENTANO LAGHI. Il difetto topologico
+//    (3 celle a 120°, obbligatorie per Eulero) non si elimina: si copre.
+//    Il terreno viene abbassato sotto il livello del mare esattamente
+//    sugli otto vertici, e l'acqua nasconde il mulinello. Blocky Planet
+//    lì ha "strutture che si avvolgono su sé stesse"; noi un lago.
+//
+// 3. La mappatura è la quasi-conforme ottimizzata (sbieco medio 0.9°),
+//    non una pre-distorsione equal-area: le celle sono quadrate, non
+//    solo di pari area.
 
-import { radiusForN, cellDir, contFromWorld, neighbor, impostaMappa } from './planet.js';
+import { radiusForN, cellDir, contFromWorld, neighbor, impostaMappa, dirFromFaceUV } from './planet.js';
 import { fbm } from './world.js';
 
 export const N0 = 16;
@@ -63,6 +83,9 @@ export class MondoGusci {
 
     this.voxels = new Map();
     this.props = new Map();                 // i prop restano al mondo sfera
+    this.scavati = new Set();               // roccia implicita già rimossa
+    this.nucleo = new Map();                // voxel cartesiani materializzati (r < R₀)
+    this.scavatiCart = new Set();
     this.genera();
   }
 
@@ -92,14 +115,50 @@ export class MondoGusci {
     return (face * this.N + i) * this.N + j;
   }
 
-  solido(face, i, j, t) {
-    if (t < this.T[this.m]) return true;    // sotto la banda del suolo: roccia
-    if (this.voxels.has(this.key(face, i, j, t))) return true;
+  /** La roccia che esiste senza essere mai stata generata. */
+  implicito(face, i, j, t) {
+    if (t < 0) return false;                 // sotto R₀ c'è il nucleo cartesiano
+    if (t < this.T[this.m]) return true;     // mantello: roccia ovunque
     if (this.livelloDi(t) === this.m && t <= this.tSuolo) {
       // dentro la banda del terreno: sotto il fondo della colonna è roccia
       return t < this.tSuolo + this.fondo[this.idx(face, i, j)];
     }
     return false;
+  }
+
+  solido(face, i, j, t) {
+    const k = this.key(face, i, j, t);
+    if (this.voxels.has(k)) return true;
+    return this.implicito(face, i, j, t) && !this.scavati.has(k);
+  }
+
+  // ---------------------------------------------- il nucleo cartesiano
+  keyCart(x, y, z) {
+    return ((x + 64) * 128 + (y + 64)) * 128 + (z + 64);
+  }
+  decodificaCart(key, out = { x: 0, y: 0, z: 0 }) {
+    out.z = (key % 128) - 64;
+    let r = (key - (key % 128)) / 128;
+    out.y = (r % 128) - 64;
+    out.x = ((r - (r % 128)) / 128) - 64;
+    return out;
+  }
+  implicitoCart(x, y, z) {
+    return Math.hypot(x + 0.5, y + 0.5, z + 0.5) <= this.R0 + 0.2;
+  }
+  solidoCart(x, y, z) {
+    const k = this.keyCart(x, y, z);
+    if (this.nucleo.has(k)) return true;
+    return this.implicitoCart(x, y, z) && !this.scavatiCart.has(k);
+  }
+
+  /** Il colore della roccia materializzata: magma vicino al centro. */
+  idRoccia(t) {
+    return t < this.T[1] ? 8 : 3;
+  }
+  idNucleo(x, y, z) {
+    // il cuore del pianeta: le otto celle centrali
+    return Math.max(Math.abs(x + 0.5), Math.abs(y + 0.5), Math.abs(z + 0.5)) <= 1 ? 10 : 8;
   }
 
   /** Le celle sopra (face,i,j,t): una, o le quattro figlie al raddoppio. */
@@ -121,11 +180,104 @@ export class MondoGusci {
     return { face, i, j, t: t2 };
   }
 
+  /**
+   * Rimuove una cella (esplicita o roccia implicita) e MATERIALIZZA i
+   * vicini implicitamente solidi che lo scavo espone: è quello che rende
+   * il pianeta pieno senza doverlo generare. Restituisce l'insieme delle
+   * facce del cubo toccate (per ricostruire solo i pezzi giusti).
+   */
+  scava(c) {
+    const facce = new Set();
+    if (c.cart) {
+      const k = this.keyCart(c.x, c.y, c.z);
+      if (this.nucleo.has(k)) this.nucleo.delete(k);
+      else if (this.implicitoCart(c.x, c.y, c.z)) this.scavatiCart.add(k);
+      else return facce;
+      facce.add(-1);                                  // -1 = il nucleo
+      this.materializzaVicinato(c, facce);
+      return facce;
+    }
+    const k = this.key(c.face, c.i, c.j, c.t);
+    if (this.voxels.has(k)) this.voxels.delete(k);
+    else if (this.implicito(c.face, c.i, c.j, c.t)) this.scavati.add(k);
+    else return facce;
+    facce.add(c.face);
+    this.materializzaVicinato(c, facce);
+    return facce;
+  }
+
+  materializzaVicinato(c, facce) {
+    const mat = (f, i, j, t) => {
+      const k = this.key(f, i, j, t);
+      if (this.voxels.has(k) || this.scavati.has(k) || !this.implicito(f, i, j, t)) return;
+      this.voxels.set(k, this.idRoccia(t));
+      facce.add(f);
+    };
+    const matCart = (x, y, z) => {
+      const k = this.keyCart(x, y, z);
+      if (this.nucleo.has(k) || this.scavatiCart.has(k) || !this.implicitoCart(x, y, z)) return;
+      this.nucleo.set(k, this.idNucleo(x, y, z));
+      facce.add(-1);
+    };
+
+    if (c.cart) {
+      for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+        const x = c.x + dx, y = c.y + dy, z = c.z + dz;
+        const cx = x + 0.5, cy = y + 0.5, cz = z + 0.5;
+        if (Math.hypot(cx, cy, cz) <= this.R0 + 0.2) matCart(x, y, z);
+        else {
+          // oltre la cucitura: il vicino sta nei gusci
+          const g = this.cellaDaMondo(cx, cy, cz);
+          if (g) mat(g.face, g.i, g.j, g.t);
+        }
+      }
+      return;
+    }
+
+    const N = this.Ndi(c.t), nb = { face: 0, i: 0, j: 0 };
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const q = neighbor(c.face, c.i, c.j, di, dj, N, nb);
+      mat(q.face, q.i, q.j, c.t);
+    }
+    for (const su of this.sopra(c.face, c.i, c.j, c.t)) mat(su.face, su.i, su.j, su.t);
+    const giu = this.sotto(c.face, c.i, c.j, c.t);
+    if (giu) mat(giu.face, giu.i, giu.j, giu.t);
+    if (c.t === 0) {
+      // la cucitura con il nucleo: campiona il pavimento della cella e
+      // materializza le celle cartesiane che ci stanno sotto
+      for (const du of [-0.32, 0, 0.32]) {
+        for (const dv of [-0.32, 0, 0.32]) {
+          const d = dirFromFaceUV(c.face,
+            (2 * (c.i + 0.5 + du)) / N - 1, (2 * (c.j + 0.5 + dv)) / N - 1, this._d3 || (this._d3 = [0, 0, 0]));
+          const r = this.R0 - 0.5;
+          matCart(Math.floor(d[0] * r), Math.floor(d[1] * r), Math.floor(d[2] * r));
+        }
+      }
+    }
+  }
+
+  /** Piazza un blocco, nei gusci o nel nucleo scavato. */
+  metti(c, id) {
+    if (c.cart) {
+      this.nucleo.set(this.keyCart(c.x, c.y, c.z), id);
+      this.scavatiCart.delete(this.keyCart(c.x, c.y, c.z));
+      return new Set([-1]);
+    }
+    this.voxels.set(this.key(c.face, c.i, c.j, c.t), id);
+    this.scavati.delete(this.key(c.face, c.i, c.j, c.t));
+    return new Set([c.face]);
+  }
+
   /** Da un punto del mondo alla cella che lo contiene, livello incluso. */
   cellaDaMondo(x, y, z, out = { face: 0, i: 0, j: 0, t: 0, m: 0 }) {
     const len = Math.hypot(x, y, z);
     const t = Math.floor(len - this.R0);
-    if (t < 0) return null;
+    if (t < 0) {
+      out.cart = true;
+      out.x = Math.floor(x); out.y = Math.floor(y); out.z = Math.floor(z);
+      return out;
+    }
+    out.cart = false;
     const m = this.livelloDi(t);
     const N = N0 << m;
     const c = contFromWorld(x, y, z, N, 0, this._cont || (this._cont = { face: 0, gu: 0, gv: 0, rad: 0 }));
@@ -147,11 +299,25 @@ export class MondoGusci {
     const s = 1.45;
     const cont = fbm(d[0] * s, d[1] * s, d[2] * s, this.seed, 5);
     const r = 1 - Math.abs(fbm(d[0] * s * 3.3, d[1] * s * 3.3, d[2] * s * 3.3, this.seed + 101, 4));
-    return Math.round((cont * 0.66 + Math.max(0, cont) * r * r * 0.9) * this.ampiezza);
+    let h = (cont * 0.66 + Math.max(0, cont) * r * r * 0.9) * this.ampiezza;
+
+    // GLI 8 VERTICI DIVENTANO LAGHI. Il mulinello topologico sta sulle
+    // diagonali (±1,±1,±1)/√3: lì il terreno viene abbassato sotto il
+    // livello del mare, e l'acqua copre il difetto. La conca è più larga
+    // del mulinello, così la riva (dove la griglia torna leggibile) è già
+    // quasi regolare.
+    const S = 0.5773502691896258;
+    const vicinanza = (Math.abs(d[0]) * S + Math.abs(d[1]) * S + Math.abs(d[2]) * S);
+    // vicinanza = cos dell'angolo dal vertice più vicino (per simmetria)
+    const w = Math.min(1, Math.max(0, (vicinanza - 0.955) / 0.035));
+    const liscio = w * w * (3 - 2 * w);
+    h = h * (1 - liscio) + (this.MARE - 3.5) * liscio;
+    return Math.round(h);
   }
 
   genera() {
     this.voxels.clear();
+    this.MARE = -2;                     // quota dell'acqua, in strati dal suolo
     const N = this.N, amp = this.ampiezza;
     const nb = { face: 0, i: 0, j: 0 };
 
@@ -187,11 +353,15 @@ export class MondoGusci {
         if (k === h) {
           if (rel > 0.62) id = 5;
           else if (rel > 0.3) id = 3;
-          else if (rel < -0.35) id = 4;
+          else if (h < this.MARE || rel < -0.35) id = 4;   // fondale di sabbia
           else id = 1;
         } else if (k >= h - 2) id = 2;
         else id = 3;
         this.voxels.set(this.key(f, i, j, this.tSuolo + k), id);
+      }
+      // acqua fino al livello del mare: copre i mulinelli degli 8 vertici
+      for (let k = h + 1; k <= this.MARE; k++) {
+        this.voxels.set(this.key(f, i, j, this.tSuolo + k), 9);
       }
     }
     this.coreR = this.R0 + this.T[this.m] - 0.5;
