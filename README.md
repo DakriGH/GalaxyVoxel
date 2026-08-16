@@ -65,9 +65,14 @@ si nota. Ottimo per le lune-gadget, non per l'hub principale.
 
 **I tre trattamenti degli asset**, tutti sopra la stessa funzione di deformazione:
 
-1. **Voxel** — nessun modello: attributi d'istanza `(face,i,j,k)` e il vertex shader costruisce il frustum.
-2. **Prop piccoli** (impronta ≤ `R/8`) — modelli rigidi, `up = normale`, affondati un poco nel terreno.
+1. **Voxel** — nessun modello: attributi d'istanza `(face,i,j,k,dir)` e il vertex shader costruisce la faccia.
+2. **Prop piccoli** (impronta ≤ `R/8`) — modelli rigidi, `up = normale`.
 3. **Prop grandi** — autorati piatti e piegati dallo stesso shader, normali comprese.
+
+L'interruttore **«piega i modelli»** serve a vedere la differenza: sulla `cassa` da 1 cella non
+cambia niente, sull'`arco` da 7 celle appoggiato rigido gli estremi staccano dal terreno. È la
+soglia `R/8` resa visibile. I prop sono ancorati a una cella con `y = 0` sul pavimento, quindi un
+modello alto 3 occupa tre blocchi su qualunque pianeta — stesso invariante dei voxel.
 
 Il personaggio **non si piega mai**: rigido, orientato dalla normale. È quello che fa Galaxy.
 
@@ -79,7 +84,8 @@ Il personaggio **non si piega mai**: rigido, orientato dalla normale. È quello 
 src/planet.js   la matematica del cubed sphere — l'unica fonte di verità sulla forma del mondo
 src/shader.js   la sua gemella GLSL: la funzione di deformazione condivisa da tutto
 src/world.js    memoria dei voxel (Map con chiave impacchettata) e generazione del terreno
-src/mesher.js   dai voxel ai buffer d'istanza, con culling delle celle non esposte
+src/mesher.js   dai voxel ai buffer d'istanza, una faccia alla volta, con occlusione
+src/props.js    i modelli 3D, generati a codice: cassa, albero, lampione, cespuglio, roccia, arco
 src/main.js     scena, camera orbitale, puntamento, pannello
 test/           verifiche della matematica —  node test/planet.test.mjs
 ```
@@ -100,29 +106,51 @@ test/           verifiche della matematica —  node test/planet.test.mjs
   winding si inverte e il backface culling mostra l'**interno** del pianeta. Il segno meno su `z` deve
   comparire identico su posizione e normale.
 
-**Niente greedy meshing**: unire due voxel adiacenti darebbe una superficie curva, non un quad, e andrebbe
-risuddivisa comunque. Con l'instancing si è già a un draw call per pianeta.
+### Le facce, non i cubi
+
+Si emette **un quad per faccia esposta**, non un cubo per voxel: le cinque facce nascoste di ogni
+blocco erano cinque sesti del lavoro buttato. A N=48 sono 41.680 triangoli invece di 168.408.
+
+Le facce **combaciano esattamente** — nessuno stacco fra un blocco e l'altro: i vertici di celle
+adiacenti sono la stessa funzione delle stesse coordinate di griglia, quindi coincidono al bit.
+Lo *stacco* è rimasto come cursore, ma parte da 0.
+
+Senza fessure però la griglia sparisce, e una pianura d'erba diventa una macchia di colore uniforme.
+Servono due cose, entrambe presenti:
+
+- **occlusione ambientale agli angoli**: per ogni angolo di ogni faccia si contano i vicini che lo
+  chiudono (0–3) e si scurisce di conseguenza. È quello che dà volume agli spigoli;
+- **variazione di tinta per cella**, ±4% da un hash di `(face,i,j,k)`: fa le veci di una texture
+  finché non ce n'è una vera.
+
+**Niente greedy meshing**: unire due facce adiacenti darebbe una superficie curva, non un quad, e
+andrebbe risuddivisa comunque. Con l'instancing si è già a un draw call per pianeta.
 
 ## Prestazioni (RTX 4060, 1280×720)
 
 | | N=48 | N=96 |
 |---|---|---|
-| generazione mondo | 25 ms | 65 ms |
-| istanze disegnate | 14.034 | 57.045 |
-| frame | 0,5 ms | 4,4 ms |
-| ricostruzione dopo un blocco | 17 ms | ~70 ms |
+| caricamento pianeta | 57 ms | 230 ms |
+| facce disegnate | 20.840 | 86.056 |
+| triangoli | 41.680 | 172.112 |
+| frame | 1,5 ms | 1,7 ms |
+| ricostruzione dopo un blocco | 47 ms | 150 ms |
 
-La ricostruzione rifà l'intero buffer a ogni modifica: va benissimo per un PoC, e sarà la prima cosa da
-sostituire con dei chunk `16×16` in spazio-pianeta quando i pianeti cresceranno.
+**La ricostruzione è il punto debole, ed è peggiorata** rispetto alla versione senza occlusione (era
+17 ms): ogni faccia esposta ora costa dodici interrogazioni ai vicini per calcolare l'occlusione ai
+suoi quattro angoli, e il buffer viene comunque rifatto per intero a ogni blocco piazzato. A N=48 è
+uno scatto tollerabile, a N=96 si sente. È esattamente il lavoro che i chunk `16×16` in spazio-pianeta
+devono eliminare, ricostruendo solo i sedici per sedici toccati.
 
 ## Comandi
 
 Trascina per orbitare · rotella per lo zoom · clic per piazzare · **Shift+clic** per rimuovere.
+La tavolozza contiene sia blocchi sia modelli 3D: si piazzano e si tolgono allo stesso modo.
 Da console è esposto `window.gvx` per frugare nello stato.
 
 ## Prossimi passi
 
 - Personaggio a terra con gravità verso il centro (camera alla Galaxy — è la parte difficile, va fatta bene)
-- Chunk `16×16` in spazio-pianeta, uguali su ogni taglia, per non rifare tutto il buffer
-- Prop e vegetazione sopra la stessa `gvxDir`
+- Chunk `16×16` in spazio-pianeta, uguali su ogni taglia, per non rifare tutto il buffer a ogni blocco
 - Texture atlas al posto dei colori piatti
+- Impronta reale dei prop: oggi ne occupano una cella sola, quindi si possono sovrapporre

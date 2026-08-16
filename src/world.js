@@ -79,6 +79,7 @@ export class World {
     this.R = radiusForN(N);
     this.seed = seed;
     this.voxels = new Map();
+    this.props = new Map();   // chiave cella -> { tipo, yaw }
 
     // Altezza costruibile legata alla taglia del pianeta: così la svasatura
     // in cima a una torre è SEMPRE la stessa frazione, su ogni pianeta.
@@ -131,6 +132,7 @@ export class World {
 
   genera() {
     this.voxels.clear();
+    this.props.clear();
     const N = this.N;
     const amp = this.ampiezza;
     const nb = { face: 0, i: 0, j: 0 };
@@ -199,33 +201,14 @@ export class World {
     return k < this.fondo[this.idx(face, i, j)];
   }
 
-  /** Un voxel è visibile se almeno uno dei sei vicini è vuoto. */
-  esposto(face, i, j, k, tmp) {
-    if (!this.solido(face, i, j, k + 1)) return true;
-    if (!this.solido(face, i, j, k - 1)) return true;
+  /** L'inversa di key(): scompatta la chiave in (face,i,j,k). */
+  decodifica(key, out = { face: 0, i: 0, j: 0, k: 0 }) {
     const N = this.N;
-    for (let d = 0; d < 4; d++) {
-      const di = d === 0 ? 1 : d === 1 ? -1 : 0;
-      const dj = d === 2 ? 1 : d === 3 ? -1 : 0;
-      const nb = neighbor(face, i, j, di, dj, N, tmp);
-      if (!this.solido(nb.face, nb.i, nb.j, k)) return true;
-    }
-    return false;
-  }
-
-  /** Elenco dei voxel da disegnare: {face,i,j,k,id}. */
-  visibili() {
-    const out = [];
-    const tmp = { face: 0, i: 0, j: 0 };
-    const N = this.N;
-    for (const [key, id] of this.voxels) {
-      const k = (key % 128) - K_BIAS;
-      let rest = (key - (key % 128)) / 128;
-      const j = rest % N; rest = (rest - j) / N;
-      const i = rest % N;
-      const face = (rest - i) / N;
-      if (this.esposto(face, i, j, k, tmp)) out.push({ face, i, j, k, id });
-    }
+    out.k = (key % 128) - K_BIAS;
+    let rest = (key - (key % 128)) / 128;
+    out.j = rest % N; rest = (rest - out.j) / N;
+    out.i = rest % N;
+    out.face = (rest - out.i) / N;
     return out;
   }
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GalaxyVoxel — sandbox di cubi su pianeti sferici</title>
 <meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, con cubed sphere e deformazione nel vertex shader.">
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%235aa84f'/><rect x='13' y='1' width='6' height='6' fill='%23d6503c'/></svg>">
 </head>
 <body>
@@ -33,7 +33,8 @@
       <div><span class="lab">N (celle/faccia)</span><span class="val" id="vN">–</span></div>
       <div><span class="lab">Raggio R</span><span class="val" id="vR">–</span></div>
       <div><span class="lab">Celle per guscio</span><span class="val" id="vCelle">–</span></div>
-      <div><span class="lab">Voxel disegnati</span><span class="val" id="vVoxel">–</span></div>
+      <div><span class="lab">Facce disegnate</span><span class="val" id="vVoxel">–</span></div>
+      <div><span class="lab">Modelli 3D</span><span class="val" id="vProps">–</span></div>
       <div><span class="lab">Altezza costruibile</span><span class="val" id="vAltezza">–</span></div>
       <div><span class="lab">Distorsione/blocco</span><span class="val" id="vDist">–</span></div>
       <div><span class="lab">Svasatura in cima</span><span class="val" id="vSvas">–</span></div>
@@ -43,24 +44,37 @@
     <section>
       <span class="etichetta">Blocco</span>
       <div id="tavolozza"></div>
+      <span class="etichetta" style="margin-top:11px">Modelli 3D</span>
+      <div id="tavolozzaProps"></div>
       <div class="modi">
         <button id="modoCostruisci" class="attivo">Costruisci</button>
         <button id="modoRimuovi">Rimuovi</button>
       </div>
-    </section>
-
-    <section>
-      <button id="torre" class="largo">Colonna di prova fino al tetto</button>
+      <label class="check"><input type="checkbox" id="piegaModelli" checked> Piega i modelli sulla curvatura</label>
       <p class="nota">
-        Alza una colonna a due colori dal punto puntato fino all'altezza massima:
-        è il modo più rapido per <i>vedere</i> quanto svasa una torre su questo pianeta.
+        Spegnilo e guarda l'<b>arco</b>: un'impronta di 7 celle appoggiata rigida affonda al centro
+        o stacca agli estremi. Sulla cassa da 1 cella non si vede differenza — è la soglia
+        <code>R/8</code> che separa i due trattamenti.
       </p>
     </section>
 
     <section>
-      <label class="etichetta" for="gap">Stacco fra blocchi <span class="val" id="vGap">0.03</span></label>
-      <input type="range" id="gap" min="0" max="0.14" step="0.01" value="0.03">
-      <p class="nota">Rimpicciolisce ogni voxel verso il proprio centro. È la leva che nasconde la svasatura: senza superfici continue l'occhio non ha un riferimento per accorgersene.</p>
+      <button id="torre" class="largo">Colonna di prova fino al tetto</button>
+      <button id="semina" class="largo" style="margin-top:6px">Semina alberi e sassi</button>
+      <p class="nota">
+        La colonna a due colori è il modo più rapido per <i>vedere</i> quanto svasa una torre
+        su questo pianeta.
+      </p>
+    </section>
+
+    <section>
+      <label class="check"><input type="checkbox" id="ao" checked> Occlusione ambientale</label>
+      <label class="etichetta" for="gap" style="margin-top:11px">Stacco fra blocchi <span class="val" id="vGap">0.00</span></label>
+      <input type="range" id="gap" min="0" max="0.14" step="0.01" value="0">
+      <p class="nota">
+        A 0 le facce combaciano esattamente: i vertici sono la stessa funzione delle stesse
+        coordinate, quindi non restano fessure. Alzalo solo per vedere la griglia.
+      </p>
     </section>
 
     <section class="riga">
@@ -90,6 +104,6 @@
   }
 }
 </script>
-<script type="module" src="src/main.js?v=1"></script>
+<script type="module" src="src/main.js?v=2"></script>
 </body>
 </html>

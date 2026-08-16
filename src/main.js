@@ -3,9 +3,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { World, BLOCKS } from './world.js';
+import { PROPS } from './props.js';
 import { cellFromWorld, faccaDIngresso, neighbor } from './planet.js';
-import { costruisciGeometria } from './mesher.js';
-import { creaMaterialeVoxel, creaMaterialeCursore, geometriaBordiCubo } from './shader.js';
+import { costruisciGeometria, costruisciProps } from './mesher.js';
+import {
+  creaMaterialeVoxel, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
+} from './shader.js';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -59,14 +62,17 @@ scene.add(controluce);
 let world = null;
 let matVoxel = null;
 let meshVoxel = null;
+let matProp = null;
+const meshProps = new Map();  // tipo -> Mesh
 let nucleo = null;
 let alone = null;
 let cursore = null;
 let matCursore = null;
 
-let bloccoAttivo = 1;
+let pennello = { tipo: 'blocco', id: 1 };  // blocco | prop
 let modo = 'costruisci';
-let gap = 0.03;
+let gap = 0;
+let piega = 1;
 let bersaglio = null; // { hit, place }
 
 const raycaster = new THREE.Raycaster();
@@ -82,6 +88,9 @@ function caricaPianeta(N, seed) {
 
   if (meshVoxel) { scene.remove(meshVoxel); meshVoxel.geometry.dispose(); }
   if (matVoxel) matVoxel.dispose();
+  for (const m of meshProps.values()) { scene.remove(m); m.geometry.dispose(); }
+  meshProps.clear();
+  if (matProp) matProp.dispose();
   if (nucleo) { scene.remove(nucleo); nucleo.geometry.dispose(); nucleo.material.dispose(); }
   if (alone) { scene.remove(alone); alone.geometry.dispose(); alone.material.dispose(); }
   if (cursore) { scene.remove(cursore); cursore.material.dispose(); }
@@ -91,6 +100,9 @@ function caricaPianeta(N, seed) {
   meshVoxel = new THREE.Mesh(costruisciGeometria(world), matVoxel);
   meshVoxel.frustumCulled = false;
   scene.add(meshVoxel);
+
+  matProp = creaMaterialeProp(world.N, world.R);
+  matProp.userData.uniforms.uPiega.value = piega;
 
   nucleo = new THREE.Mesh(
     new THREE.SphereGeometry(world.coreR, 64, 48),
@@ -132,7 +144,32 @@ function ricostruisci() {
   const vecchia = meshVoxel.geometry;
   meshVoxel.geometry = costruisciGeometria(world);
   vecchia.dispose();
+  ricostruisciProps();
   aggiornaPannello();
+}
+
+function ricostruisciProps() {
+  for (const p of PROPS) {
+    const geo = costruisciProps(world, p.id);
+    const vecchia = meshProps.get(p.id);
+    if (!geo) {
+      if (vecchia) { scene.remove(vecchia); vecchia.geometry.dispose(); meshProps.delete(p.id); }
+      continue;
+    }
+    if (vecchia) { vecchia.geometry.dispose(); vecchia.geometry = geo; }
+    else {
+      const m = new THREE.Mesh(geo, matProp);
+      m.frustumCulled = false;
+      meshProps.set(p.id, m);
+      scene.add(m);
+    }
+  }
+}
+
+function contaProps() {
+  let n = 0;
+  for (const m of meshProps.values()) n += m.geometry.userData.count;
+  return n;
 }
 
 // ------------------------------------------------------------ puntamento
@@ -236,16 +273,58 @@ tela.addEventListener('pointerup', (e) => {
   if (!eraClick || e.button !== 0) return;
   bersaglio = punta(e.clientX, e.clientY);
   const rimuovi = e.shiftKey ? modo !== 'rimuovi' : modo === 'rimuovi';
-  const c = cellaBersaglio(rimuovi);
-  if (!c) return;
-  world.set(c.face, c.i, c.j, c.k, rimuovi ? 0 : bloccoAttivo);
-  ricostruisci();
+
+  if (rimuovi) {
+    // I prop stanno nella cella vuota sopra il terreno, cioè proprio dove
+    // finirebbe un blocco nuovo: si tolgono prima loro, poi il voxel.
+    const p = bersaglio && bersaglio.place;
+    if (p && world.props.delete(world.key(p.face, p.i, p.j, p.k))) ricostruisci();
+    else {
+      const c = cellaBersaglio(true);
+      if (!c) return;
+      world.set(c.face, c.i, c.j, c.k, 0);
+      ricostruisci();
+    }
+  } else {
+    const c = cellaBersaglio(false);
+    if (!c) return;
+    if (pennello.tipo === 'prop') {
+      world.props.set(world.key(c.face, c.i, c.j, c.k),
+        { tipo: pennello.id, yaw: Math.random() * Math.PI * 2 });
+    } else {
+      world.set(c.face, c.i, c.j, c.k, pennello.id);
+    }
+    ricostruisci();
+  }
+
   bersaglio = punta(e.clientX, e.clientY);
   aggiornaCursore();
 });
 
 tela.addEventListener('pointerleave', () => { cursore.visible = false; });
 tela.addEventListener('contextmenu', (e) => e.preventDefault());
+
+/** Sparge vegetazione sul verde, per giudicare a colpo d'occhio. */
+function seminaProps() {
+  const N = world.N;
+  const quanti = Math.round(6 * N * N * 0.012);
+  const scelte = ['albero', 'albero', 'cespuglio', 'roccia'];
+  for (let t = 0; t < quanti * 4 && world.props.size < quanti; t++) {
+    const face = Math.floor(Math.random() * 6);
+    const i = Math.floor(Math.random() * N), j = Math.floor(Math.random() * N);
+    const h = world.h[world.idx(face, i, j)];
+    if (world.get(face, i, j, h) !== 1) continue;      // solo sull'erba
+    const key = world.key(face, i, j, h + 1);
+    if (world.props.has(key)) continue;
+    world.props.set(key, {
+      tipo: scelte[Math.floor(Math.random() * scelte.length)],
+      yaw: Math.random() * Math.PI * 2,
+    });
+  }
+  ricostruisciProps();
+  aggiornaPannello();
+  avviso(`${world.props.size} modelli sparsi sul pianeta`);
+}
 
 /** La dimostrazione: una colonna a due colori fino al tetto costruibile. */
 function colonnaDiProva() {
@@ -276,7 +355,9 @@ function aggiornaPannello(tGen) {
   $('vN').textContent = s.N;
   $('vR').textContent = s.R.toFixed(1);
   $('vCelle').textContent = s.celle.toLocaleString('it-IT');
-  $('vVoxel').textContent = (meshVoxel?.geometry.userData.count ?? 0).toLocaleString('it-IT');
+  const facce = meshVoxel?.geometry.userData.count ?? 0;
+  $('vVoxel').textContent = `${facce.toLocaleString('it-IT')} (${(facce * 2).toLocaleString('it-IT')} △)`;
+  $('vProps').textContent = `${world.props.size} · ${contaProps()} istanze`;
   $('vAltezza').textContent = s.maxK;
   $('vDist').textContent = pct(s.distorsionePerBlocco);
   $('vSvas').textContent = `+${pct(s.svasaturaTotale)}`;
@@ -295,20 +376,31 @@ function costruisciUI() {
   });
   selT.addEventListener('change', () => caricaPianeta(+selT.value, +$('seme').value));
 
-  const tav = $('tavolozza');
+  const tav = $('tavolozza'), tavP = $('tavolozzaProps');
+  const scegli = (el, tipo, id) => {
+    pennello = { tipo, id };
+    modo = 'costruisci';
+    sincronizzaModo();
+    document.querySelectorAll('.blocco, .prop').forEach((n) => n.classList.remove('attivo'));
+    el.classList.add('attivo');
+  };
+
   for (const b of BLOCKS) {
     const el = document.createElement('button');
-    el.className = 'blocco' + (b.id === bloccoAttivo ? ' attivo' : '');
+    el.className = 'blocco' + (b.id === pennello.id ? ' attivo' : '');
     el.style.background = '#' + b.col.toString(16).padStart(6, '0');
     el.title = b.nome;
-    el.addEventListener('click', () => {
-      bloccoAttivo = b.id;
-      modo = 'costruisci';
-      sincronizzaModo();
-      tav.querySelectorAll('.blocco').forEach((n) => n.classList.remove('attivo'));
-      el.classList.add('attivo');
-    });
+    el.addEventListener('click', () => scegli(el, 'blocco', b.id));
     tav.appendChild(el);
+  }
+
+  for (const p of PROPS) {
+    const el = document.createElement('button');
+    el.className = 'prop';
+    el.innerHTML = `<i style="background:#${p.col.toString(16).padStart(6, '0')}"></i>${p.nome}`;
+    el.title = `impronta ${p.impronta} celle`;
+    el.addEventListener('click', () => scegli(el, 'prop', p.id));
+    tavP.appendChild(el);
   }
 
   $('modoCostruisci').addEventListener('click', () => { modo = 'costruisci'; sincronizzaModo(); });
@@ -318,6 +410,17 @@ function costruisciUI() {
     gap = +e.target.value;
     matVoxel.userData.uniforms.uGap.value = gap;
     $('vGap').textContent = gap.toFixed(2);
+  });
+
+  $('piegaModelli').addEventListener('change', (e) => {
+    piega = e.target.checked ? 1 : 0;
+    matProp.userData.uniforms.uPiega.value = piega;
+  });
+
+  $('semina').addEventListener('click', seminaProps);
+
+  $('ao').addEventListener('change', (e) => {
+    matVoxel.userData.uniforms.uAO.value = e.target.checked ? 1 : 0;
   });
 
   $('seme').addEventListener('change', () => caricaPianeta(+selT.value, +$('seme').value));

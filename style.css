@@ -91,6 +91,14 @@ select:focus, input:focus { outline: 2px solid rgba(110, 168, 255, 0.5); outline
 }
 .blocco.attivo { border-color: #fff; transform: translateY(-2px); }
 
+#tavolozzaProps { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.prop {
+  display: flex; align-items: center; gap: 6px; padding: 6px 7px;
+  font-size: 11.5px; text-align: left; line-height: 1.2;
+}
+.prop i { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
+.prop.attivo { border-color: var(--acc); background: rgba(110, 168, 255, 0.18); }
+
 .modi { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 9px; }
 button {
   font: inherit; font-size: 12.5px; padding: 7px 10px; cursor: pointer;

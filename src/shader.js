@@ -1,73 +1,96 @@
 // shader.js — la gemella GLSL di planet.js.
 //
-// QUESTA È LA FUNZIONE DI DEFORMAZIONE CONDIVISA. Voxel, prop grandi,
-// vegetazione, cursore: tutto deve passare da `gvxDir`. Se qualcosa la
-// aggira, galleggia o sfarfalla rispetto al terreno.
+// QUESTA È LA FUNZIONE DI DEFORMAZIONE CONDIVISA. Voxel, prop, cursore:
+// tutto passa da `gvxDir`. Se qualcosa la aggira, galleggia rispetto al
+// terreno o sfarfalla quando il pianeta cambia taglia.
 //
-// Il voxel non esiste come geometria: è un cubo unitario che il vertex
-// shader trasforma in tronco di piramide sferico. Un solo draw call per
-// tutto il pianeta, memoria quasi zero.
+// Non si disegnano cubi ma SINGOLE FACCE: il mesher emette un quad solo
+// dove il voxel confina col vuoto. Un cubo pieno di terra al centro del
+// pianeta non costa niente, e nemmeno le sue cinque facce nascoste.
 
 import * as THREE from 'three';
 import { FACES } from './planet.js';
 
-const COMUNE = /* glsl */`
+// Le sei facce del voxel, in coordinate locali destrorse (x = tangente u,
+// y = radiale, z = -bitangente). Vedi la nota sulla MANO più sotto.
+export const DIR = [
+  { nome: '+u', passo: [1, 0, 0], e1: [0, 0, 1], e2: [0, -1, 0], ombra: 0.86 },
+  { nome: '-u', passo: [-1, 0, 0], e1: [0, -1, 0], e2: [0, 0, 1], ombra: 0.86 },
+  { nome: 'su', passo: [0, 0, 1], e1: [0, -1, 0], e2: [1, 0, 0], ombra: 1.0 },
+  { nome: 'giù', passo: [0, 0, -1], e1: [1, 0, 0], e2: [0, -1, 0], ombra: 0.5 },
+  { nome: '-v', passo: [0, -1, 0], e1: [1, 0, 0], e2: [0, 0, 1], ombra: 0.76 },
+  { nome: '+v', passo: [0, 1, 0], e1: [0, 0, 1], e2: [1, 0, 0], ombra: 0.76 },
+];
+
+// ------------------------------------------------------------ GLSL comune
+
+const BASE = /* glsl */`
   uniform float uN;
   uniform float uR;
-  uniform float uGap;
   uniform vec3  uFaceR[6];
   uniform vec3  uFaceU[6];
   uniform vec3  uFaceN[6];
 
+  // Indici COSTANTI: l'accesso dinamico a un array di uniform non è
+  // garantito in GLSL ES 1.00 e su qualche GPU compila e disegna storto.
+  void gvxBase(float f, out vec3 br, out vec3 bu, out vec3 bn) {
+    if (f < 0.5)      { br = uFaceR[0]; bu = uFaceU[0]; bn = uFaceN[0]; }
+    else if (f < 1.5) { br = uFaceR[1]; bu = uFaceU[1]; bn = uFaceN[1]; }
+    else if (f < 2.5) { br = uFaceR[2]; bu = uFaceU[2]; bn = uFaceN[2]; }
+    else if (f < 3.5) { br = uFaceR[3]; bu = uFaceU[3]; bn = uFaceN[3]; }
+    else if (f < 4.5) { br = uFaceR[4]; bu = uFaceU[4]; bn = uFaceN[4]; }
+    else              { br = uFaceR[5]; bu = uFaceU[5]; bn = uFaceN[5]; }
+  }
+
   // g = coordinate di griglia continue sulla faccia, in [0, N]
-  vec3 gvxDir(int f, vec2 g) {
+  vec3 gvxDir(float f, vec2 g) {
+    vec3 br, bu, bn; gvxBase(f, br, bu, bn);
     vec2 uv = 2.0 * g / uN - 1.0;
     vec2 w  = tan(uv * 0.78539816339);      // tangent warp
-    return normalize(uFaceN[f] + w.x * uFaceR[f] + w.y * uFaceU[f]);
+    return normalize(bn + w.x * br + w.y * bu);
+  }
+
+  // Terna locale in un punto della griglia: tangente, radiale, bitangente.
+  void gvxFrame(float f, vec2 g, out vec3 T, out vec3 D, out vec3 B) {
+    D = gvxDir(f, g);
+    T = normalize(gvxDir(f, g + vec2(0.03, 0.0)) - D);
+    B = normalize(gvxDir(f, g + vec2(0.0, 0.03)) - D);
   }
 `;
 
 // ATTENZIONE ALLA MANO. La terna (tangente, radiale, bitangente) è
-// DESTRORSA come (u, su, v), mentre il cubo unitario vuole x × y = z.
-// Mappare z su +bitangente rende la trasformazione mancina: il winding si
-// inverte, il backface culling butta via le facce esterne e si vede
-// l'interno del pianeta. Il segno meno su z è quello che rimette a posto
-// l'orientamento — e deve comparire IDENTICO su posizione e normale.
-const NORMALE = /* glsl */`
-  int   gvxF = int(aCell.x + 0.5);
-  vec2  gvxC = aCell.yz + 0.5;
-  vec3  gvxD = gvxDir(gvxF, gvxC);
-  vec3  gvxT = normalize(gvxDir(gvxF, gvxC + vec2(0.03, 0.0)) - gvxD);
-  vec3  gvxB = normalize(gvxDir(gvxF, gvxC + vec2(0.0, 0.03)) - gvxD);
-  vec3  objectNormal = normalize(normal.x * gvxT + normal.y * gvxD - normal.z * gvxB);
+// destrorsa come (u, su, v), mentre lo spazio locale del voxel vuole
+// x × y = z. Mappare z su +bitangente rende la trasformazione mancina: il
+// winding si inverte, il backface culling butta via le facce esterne e si
+// vede l'INTERNO del pianeta. Da qui il meno su z, che deve comparire
+// identico su posizione e normale.
+const QUAD = /* glsl */`
+  void gvxQuad(float d, vec2 q, out vec3 L, out vec3 Nl) {
+    if (d < 0.5)      { L = vec3( 0.5, q.x, q.y); Nl = vec3( 1.0, 0.0, 0.0); }
+    else if (d < 1.5) { L = vec3(-0.5, q.y, q.x); Nl = vec3(-1.0, 0.0, 0.0); }
+    else if (d < 2.5) { L = vec3( q.y, 0.5, q.x); Nl = vec3( 0.0, 1.0, 0.0); }
+    else if (d < 3.5) { L = vec3( q.x,-0.5, q.y); Nl = vec3( 0.0,-1.0, 0.0); }
+    else if (d < 4.5) { L = vec3( q.x, q.y, 0.5); Nl = vec3( 0.0, 0.0, 1.0); }
+    else              { L = vec3( q.y, q.x,-0.5); Nl = vec3( 0.0, 0.0,-1.0); }
+  }
 `;
 
-const POSIZIONE = /* glsl */`
-  float gvxS = 1.0 - uGap;
-  vec2  gvxG = gvxC + vec2(position.x, -position.z) * gvxS;
-  float gvxRad = uR + aCell.w + 0.5 + position.y * gvxS;
-  vec3  transformed = gvxDir(gvxF, gvxG) * gvxRad;
-
-  // Ombreggiatura per faccia del cubo: senza, i blocchi in ombra si
-  // impastano fra loro e la griglia sparisce.
-  float gvxSh = 1.0;
-  if (normal.y > 0.5)       gvxSh = 1.0;
-  else if (normal.y < -0.5) gvxSh = 0.55;
-  else                      gvxSh = 0.78 + 0.08 * abs(normal.x);
-  vGvxCol = aColor * gvxSh;
-`;
-
-/** Materiale dei voxel: Lambert standard, deformato nel vertex shader. */
-export function creaMaterialeVoxel(N, R) {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const uniforms = {
+function uniformiBase(N, R) {
+  return {
     uN: { value: N },
     uR: { value: R },
-    uGap: { value: 0.03 },
     uFaceR: { value: FACES.map((f) => new THREE.Vector3(...f.r)) },
     uFaceU: { value: FACES.map((f) => new THREE.Vector3(...f.u)) },
     uFaceN: { value: FACES.map((f) => new THREE.Vector3(...f.n)) },
   };
+}
+
+// ------------------------------------------------------------ voxel
+
+/** Materiale delle facce dei voxel: Lambert standard, deformato nel vertex shader. */
+export function creaMaterialeVoxel(N, R) {
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const uniforms = { ...uniformiBase(N, R), uGap: { value: 0 }, uAO: { value: 1 } };
   mat.userData.uniforms = uniforms;
 
   mat.onBeforeCompile = (shader) => {
@@ -75,12 +98,34 @@ export function creaMaterialeVoxel(N, R) {
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec4 aCell;
-        attribute vec3 aColor;
+        attribute vec4  aCell;    // face, i, j, k
+        attribute float aDir;     // quale delle sei facce del voxel
+        attribute vec3  aColor;
+        attribute vec4  aOcc;     // occlusione ai quattro angoli
+        attribute float aOmbra;
+        uniform float uGap;
+        uniform float uAO;
         varying vec3 vGvxCol;
-        ${COMUNE}`)
-      .replace('#include <beginnormal_vertex>', NORMALE)
-      .replace('#include <begin_vertex>', POSIZIONE);
+        ${BASE}
+        ${QUAD}`)
+      .replace('#include <beginnormal_vertex>', /* glsl */`
+        vec2 gvxC = aCell.yz + 0.5;
+        vec3 gvxL, gvxNl; gvxQuad(aDir, position.xy, gvxL, gvxNl);
+        gvxL *= 1.0 - uGap;
+        vec3 gvxT, gvxD, gvxB; gvxFrame(aCell.x, gvxC, gvxT, gvxD, gvxB);
+        vec3 objectNormal = normalize(gvxNl.x * gvxT + gvxNl.y * gvxD - gvxNl.z * gvxB);
+      `)
+      .replace('#include <begin_vertex>', /* glsl */`
+        vec3 transformed = gvxDir(aCell.x, gvxC + vec2(gvxL.x, -gvxL.z))
+                         * (uR + aCell.w + 0.5 + gvxL.y);
+
+        // occlusione ambientale d'angolo: senza, con i blocchi attaccati la
+        // griglia sparisce e una pianura diventa una macchia di colore
+        float occ = position.x < 0.0
+          ? (position.y < 0.0 ? aOcc.x : aOcc.w)
+          : (position.y < 0.0 ? aOcc.y : aOcc.z);
+        vGvxCol = aColor * aOmbra * mix(1.0, occ, uAO);
+      `);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGvxCol;')
@@ -89,34 +134,86 @@ export function creaMaterialeVoxel(N, R) {
   return mat;
 }
 
-/** Materiale del cursore: stessa deformazione, una sola cella, via uniform. */
+/** Il quad unitario che viene istanziato una volta per faccia esposta. */
+export function geometriaQuad() {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(
+    [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+}
+
+// ------------------------------------------------------------ prop 3D
+
+/**
+ * Materiale dei modelli 3D. Stessa deformazione dei voxel, con
+ * `uPiega` che passa da rigido (0) a piegato sulla curvatura (1):
+ * è la differenza fra un prop piccolo, che si può appoggiare e basta, e
+ * uno largo, che se non lo pieghi affonda o galleggia agli estremi.
+ */
+export function creaMaterialeProp(N, R) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const uniforms = { ...uniformiBase(N, R), uPiega: { value: 1 } };
+  mat.userData.uniforms = uniforms;
+
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4  aCell;   // face, i, j, k dell'ancoraggio
+        attribute float aYaw;
+        uniform float uPiega;
+        ${BASE}`)
+      .replace('#include <beginnormal_vertex>', /* glsl */`
+        float cy = cos(aYaw), sy = sin(aYaw);
+        vec3 gvxP = vec3(position.x * cy - position.z * sy, position.y,
+                         position.x * sy + position.z * cy);
+        vec3 gvxNr = vec3(normal.x * cy - normal.z * sy, normal.y,
+                          normal.x * sy + normal.z * cy);
+
+        vec2 gvxA = aCell.yz + 0.5;                       // ancoraggio
+        vec2 gvxG = gvxA + vec2(gvxP.x, -gvxP.z);         // griglia del vertice
+        // rigido: la terna dell'ancoraggio. Piegato: quella del vertice.
+        vec3 tA, dA, bA; gvxFrame(aCell.x, gvxA, tA, dA, bA);
+        vec3 tV, dV, bV; gvxFrame(aCell.x, gvxG, tV, dV, bV);
+        vec3 gvxT = mix(tA, tV, uPiega);
+        vec3 gvxD = mix(dA, dV, uPiega);
+        vec3 gvxB = mix(bA, bV, uPiega);
+        vec3 objectNormal = normalize(gvxNr.x * gvxT + gvxNr.y * gvxD - gvxNr.z * gvxB);
+      `)
+      .replace('#include <begin_vertex>', /* glsl */`
+        float gvxRad = uR + aCell.w + gvxP.y;
+        vec3 gvxRigido = dA * (uR + aCell.w) + tA * gvxP.x - bA * gvxP.z + dA * gvxP.y;
+        vec3 gvxPiegato = gvxDir(aCell.x, gvxG) * gvxRad;
+        vec3 transformed = mix(gvxRigido, gvxPiegato, uPiega);
+      `);
+  };
+  return mat;
+}
+
+// ------------------------------------------------------------ cursore
+
 export function creaMaterialeCursore(N, R) {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uN: { value: N },
-      uR: { value: R },
-      uGap: { value: -0.06 },
+      ...uniformiBase(N, R),
       uCell: { value: new THREE.Vector4(0, 0, 0, 0) },
       uColore: { value: new THREE.Color(0xffffff) },
-      uFaceR: { value: FACES.map((f) => new THREE.Vector3(...f.r)) },
-      uFaceU: { value: FACES.map((f) => new THREE.Vector3(...f.u)) },
-      uFaceN: { value: FACES.map((f) => new THREE.Vector3(...f.n)) },
     },
     vertexShader: /* glsl */`
       uniform vec4 uCell;
-      ${COMUNE}
+      ${BASE}
       void main() {
-        int f = int(uCell.x + 0.5);
-        float s = 1.0 - uGap;
-        vec2 g  = uCell.yz + 0.5 + vec2(position.x, -position.z) * s;
-        float r = uR + uCell.w + 0.5 + position.y * s;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(gvxDir(f, g) * r, 1.0);
+        vec2 g = uCell.yz + 0.5 + vec2(position.x, -position.z) * 1.04;
+        float r = uR + uCell.w + 0.5 + position.y * 1.04;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(gvxDir(uCell.x, g) * r, 1.0);
       }`,
     fragmentShader: /* glsl */`
       uniform vec3 uColore;
       void main() { gl_FragColor = vec4(uColore, 1.0); }`,
-    depthTest: true,
-    transparent: false,
   });
 }
 
