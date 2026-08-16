@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GalaxyVoxel — Laboratorio delle griglie</title>
+<link rel="stylesheet" href="style.css?v=12">
+<style>
+  body { overflow: auto; }
+  #tela { display: none; }
+  .lab { max-width: 1240px; margin: 0 auto; padding: 22px 18px 60px; }
+  .lab h1 { font-size: 22px; margin: 0 0 4px; }
+  .lab h1::before { content: "◍ "; color: var(--acc); }
+  .lab .sotto { color: var(--tenue); font-size: 13.5px; margin: 0 0 18px; line-height: 1.55; max-width: 900px; }
+  .lab .sotto b { color: #dbe4f7; }
+  .lab .sotto a { color: var(--acc); }
+  .griglia-lab { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+  .scheda { background: var(--pann); border: 1px solid var(--bordo); border-radius: 14px; overflow: hidden; }
+  .scheda canvas { display: block; width: 100%; aspect-ratio: 1; background: #05060d; cursor: grab; }
+  .scheda .info { padding: 12px 14px 14px; }
+  .scheda h2 { margin: 0 0 4px; font-size: 14.5px; }
+  .scheda .breve { color: var(--tenue); font-size: 12px; line-height: 1.5; margin: 0 0 9px; }
+  .scheda .stat { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; font-size: 11.5px; }
+  .scheda .stat div { background: rgba(255,255,255,0.05); border-radius: 8px; padding: 6px 8px; }
+  .scheda .stat .l { color: var(--tenue); font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; }
+  .scheda .stat .n { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .scheda .stat .n.ok { color: #6fd18a; } .scheda .stat .n.meh { color: #e8c53f; } .scheda .stat .n.ko { color: #ff6b6b; }
+  .scheda .dif { font-size: 11.5px; color: #c7d2e8; margin-top: 8px; }
+  .scheda .dif b { color: var(--tenue); font-weight: 500; }
+  .barra { display: flex; gap: 10px; align-items: center; margin: 0 0 16px; flex-wrap: wrap; }
+  .barra label { font-size: 12.5px; color: var(--tenue); display: flex; align-items: center; gap: 6px; }
+  .barra select, .barra input[type=range] { width: auto; }
+  .legenda { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tenue); }
+  .legenda i { width: 120px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, #22944a, #ebc72e, #db2b24); display: inline-block; }
+  .verdetto { margin-top: 26px; padding: 16px 18px; background: var(--pann); border: 1px solid var(--bordo); border-radius: 14px; font-size: 13.5px; line-height: 1.6; }
+  .verdetto h3 { margin: 0 0 8px; font-size: 15px; }
+  .verdetto table { border-collapse: collapse; width: 100%; font-size: 12.5px; margin: 8px 0 12px; }
+  .verdetto th, .verdetto td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.07); }
+  .verdetto th { color: var(--tenue); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  .verdetto .si { color: #6fd18a; } .verdetto .no { color: #ff6b6b; } .verdetto .ni { color: #e8c53f; }
+  .link { display: inline-block; margin-top: 8px; color: var(--acc); font-size: 13px; }
+</style>
+</head>
+<body>
+<canvas id="tela"></canvas>
+<div class="lab">
+  <h1>Laboratorio delle griglie</h1>
+  <p class="sotto">
+    Tutte le famiglie di griglia sulla stessa sfera, misurate con <b>lo stesso metro</b>: la
+    <b>disquadratura</b> di ogni cella (quanto è lontana da un quadrato — angoli e rapporto fra i lati;
+    per gli esagoni, dal poligono regolare). Verde = quadra, rosso = storta. Trascina per ruotare.
+    Le due domande che contano: <b>quanto</b> della superficie è storta, e <b>dove</b> si concentra —
+    perché l'occhio non media, si aggancia alle discontinuità.
+    <a href="./">← torna al sandbox</a>
+  </p>
+  <div class="barra">
+    <label>Risoluzione <input type="range" id="ris" min="8" max="40" value="20"> <span id="risV">20</span></label>
+    <label><input type="checkbox" id="fili" checked> Fili della griglia</label>
+    <label><input type="checkbox" id="segna" checked> Segna i vertici speciali</label>
+    <span class="legenda">disquadratura <i></i> 0 → 1</span>
+  </div>
+  <div class="griglia-lab" id="schede"></div>
+
+  <div class="verdetto" id="verdetto"></div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module" src="src/lab.js?v=12"></script>
+</body>
+</html>

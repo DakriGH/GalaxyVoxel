@@ -228,6 +228,45 @@ convergenza indipendente):
   cono, disco, toro, filo…) con priorità; a pari priorità i vettori si sommano e si normalizza.
   È il progetto di riferimento per «gravità bizzarre e custom»: campo separato dalla griglia.
 
+### 1g. Il laboratorio delle griglie — «provare tutto il provabile» (v12)
+
+Dopo i laghi (che sono un cerotto: coprono gli otto vertici, ma con la griglia scoperta il mulinello
+c'è ancora) la domanda è tornata dura: **esiste una griglia senza quei mulinelli?** Invece di
+rispondere a parole, **[lab.html](https://dakrigh.github.io/GalaxyVoxel/lab.html)** costruisce
+tutte le famiglie sulla stessa sfera e le misura con lo stesso metro — la *disquadratura* di ogni
+cella (quanto è lontana da un quadrato: angoli e rapporto fra i lati), pesata sull'area:
+
+| famiglia | cubi veri | disq. media | superficie storta (>0.1) | grave (>0.3) | picco |
+|---|---|---|---|---|---|
+| Cubed sphere · tangente | sì | 0.301 | 76% | 42% | 1.00 |
+| **Cubed sphere · conforme** (in uso) | sì | **0.071** | **15%** | **3%** | 1.00 |
+| Rombododecaedro (12 rombi) | sì | 0.456 | 99% | 82% | 1.00 |
+| Anelli di latitudine (DSP) | sì | 0.161 | 52% | 12% | 1.00 |
+| **Esagoni** (Goldberg) | **no** | 0.096 | 32% | 0% | **0.28** |
+| Ottaedro quad-izzato | sì | 0.225 | 56% | 29% | 1.00 |
+| Cubo «smussato» (spargi-difetto) | sì | 0.299 | 38% | 33% | 1.00 |
+
+Tre cose che i numeri dicono senza appello:
+
+1. **Spargere i difetti peggiora.** Rombododecaedro, ottaedro, cubo smussato: ogni tentativo di
+   distribuire i 120° su più punti o su un disco *aumenta* la superficie storta. Il cubed sphere
+   conforme è la disposizione con la zona disturbata **più piccola** che si possa avere a
+   quadrilateri — e resta comunque un picco di 1.00 in otto punti, perché Eulero non si scavalca.
+2. **Gli esagoni cambiano categoria**: il picco scende a 0.28 (un pentagono fra esagoni è un
+   difetto mite, non un mulinello) e la superficie grave è 0%. Il prezzo: i blocchi non sono
+   più cubi ma prismi esagonali.
+3. **La mesh dinamica** (nel sandbox: «Tipo di mondo → Mesh dinamica») esce dal problema per
+   costruzione: il terreno è un campo di densità e la superficie è la sua isosuperficie
+   (marching cubes) — non c'è griglia visibile, quindi la distorsione visibile è **zero**. Si
+   scava e si costruisce col pennello (Shift+rotella per la misura), la sfera è una sfera. I
+   mobili si posano su una griglia *logica* che può essere il cubed sphere conforme: senza bordi
+   da mostrare, il suo residuo non si vede. È lo schema di Astroneer e Space Engineers. Il
+   prezzo: non ci sono più i cubi come materia.
+
+Il laboratorio esiste perché **si possa verificare, non credere**: ogni scheda si ruota, si alza
+la risoluzione, si accendono i fili e i marcatori dei vertici speciali. Il «cubo smussato» è
+lasciato lì apposta come esperimento fallito onesto — mostra a occhio che spargere non funziona.
+
 ### 1f. Oltre Blocky Planet: pianeta pieno, cuore, laghi sui vertici (v10)
 
 Blocky Planet ha tre debolezze documentate nel suo stesso devlog, e la v10 le affronta tutte:
@@ -309,6 +348,10 @@ src/shader.js   la sua gemella GLSL: la funzione di deformazione condivisa da tu
 src/world.js    memoria dei voxel (Map con chiave impacchettata) e generazione del terreno
 src/mesher.js   dai voxel ai buffer d'istanza, una faccia alla volta, con occlusione
 src/gusci.js       il mondo a gusci: bande, madre/figlie, terreno — il tipo predefinito
+src/liscio.js      il mondo a mesh dinamica: campo di densità + marching cubes, pennello
+src/griglie.js     tutte le famiglie di griglia con lo stesso contratto e lo stesso metro
+src/lab.js         il laboratorio (lab.html): schede, mappa termica, verdetto
+tools/singolarita.mjs   modello di cosa succede spargendo le singolarità
 src/cartesiano.js  il pianeta a reticolo cartesiano: cubi perfetti, zero distorsione
 src/props.js    i modelli 3D, generati a codice: cassa, albero, lampione, cespuglio, roccia, arco
 src/main.js     scena, camera orbitale, puntamento, pannello
