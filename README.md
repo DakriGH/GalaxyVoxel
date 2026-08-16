@@ -142,7 +142,66 @@ reticolo di Minecraft, e la sfera è soltanto la forma ritagliata dentro. Vale l
 prima di decidere, perché il suo costo — la scalinata — si vede all'istante e non si legge nei
 numeri.
 
-### 2. Distorsione radiale → accettata e legata alla taglia
+### 1e. Il mondo a gusci: la griglia raddoppia con il raggio
+
+La risposta alla domanda «possibile che non ci sia un modo?» — ed è il **tipo di mondo predefinito**
+dalla v9. L'idea: gli strati guadagnano celle man mano che salendo c'è spazio, e l'irregolarità
+sta verso il centro, dove si nasconde.
+
+**Perché il raddoppio e non una cella alla volta.** Su un guscio chiuso di quadrilateri, inserire
+celle gradualmente obbliga a creare coppie di vertici a valenza 3 e 5 a ogni terminazione di fila
+(sono dislocazioni, l'analogo delle coppie 5-7 nei cristalli; documentato nei template di
+raffinamento conforme alla Schneiders). Cioè: mulinelli sparsi ovunque. Il raddoppio 1→4 quando il
+raggio raddoppia, invece, crea solo vertici a valenza 4: **zero difetti nuovi**. In verticale la
+giunzione è un intero guscio sferico a raggio prestabilito (`R₀·2^m`): fitte vicino al centro,
+sempre più rade verso l'esterno — la distorsione sta verso il centro e si attenua.
+
+Misurato dai test (`node test/gusci.test.mjs`):
+
+| | mondo a N fisso | **mondo a gusci** |
+|---|---|---|
+| larghezza cella con la quota | cresce **senza limite** (+2,5%/strato) | **0.60 – 1.99, per sempre** |
+| torre alta 110 strati | ×3.8 e continua | limitata; **al raddoppio ×1.013** |
+| dove sta l'irregolarità | sulla superficie (svasatura) | su gusci interi, quasi tutti **sottoterra** |
+
+Al guscio di raddoppio la colonna prosegue come **2×2 blocchi più fini**: la torre resta dritta e
+della stessa larghezza fisica per sempre. La crosta generata sta per costruzione dentro UNA banda,
+quindi il terreno non attraversa mai una giunzione. Il preset **«Al raddoppio»** mette la
+superficie 3 strati sotto la giunzione, apposta per vederla lavorare.
+
+Implementazione: `src/gusci.js` (bande, indirizzo `(face,i,j,t)` col guscio assoluto `t`,
+madre/figlie), `aN` come attributo d'istanza nello shader (livelli diversi in un solo draw call),
+esposizione attraverso i raddoppi nel mesher (faccia coperta solo se **tutte e 4** le figlie sono
+piene), puntamento con bisezione sul punto d'ingresso (identico a cavallo dei raddoppi).
+
+**Prior art, trovato cercando davvero** (nessuno di questi era noto quando l'abbiamo progettato —
+convergenza indipendente):
+
+- **[Blocky Planet](https://www.bowerbyte.com/posts/blocky-planet/)** (Bowerbyte, ago 2025):
+  identico — quad sphere in 6 settori, gusci che quadruplicano 2×2, «il fattore 2 è il minimo
+  intero che tiene i bordi allineati». Conferma anche i costi: i vicini 1↔4 sono «la parte più
+  difficile», e agli 8 angoli le strutture «si avvolgono su sé stesse».
+- **[Voxel Planet di Jordan Peck](https://jordanpeck.me/2016/09/voxel-planet-engine-c/)** (l'autore
+  di FastNoise, 2015): blocchi che si dividono in 4 quando supererebbero i 2 m di lato.
+- **Scienza**: è lo schema dei codici seri — [Rhea](https://academic.oup.com/gji/article/192/3/889/645573)
+  (convezione del mantello: cubed sphere + octree con spaziatura radiale esponenziale),
+  [p4est](https://p4est.org/) (bilanciamento 2:1), Prometheus-Vertex (supernove: «the angular
+  coordinates can be refined in concentric shells, compensating for the diverging structure of the
+  spherical grid»).
+- **[Dyson Sphere Program](https://dsp-wiki.com/Game_Mechanics)**: la versione 1-D (fasce di
+  latitudine, salti calibrati per larghezza costante). I suoi problemi ai «tropici» — blueprint
+  inutilizzabili a latitudini diverse, nastri che saltano — sono quello che i gusci evitano
+  mettendo le giunzioni sottoterra invece che in superficie.
+- **Il vincolo degli 8 mulinelli è un teorema**: per una quad mesh chiusa Σ indici = −4χ
+  ([Fogg et al., eq. 17](https://www.sciencedirect.com/science/article/pii/S0010448517301446)); sulla
+  sfera χ=2 → **8 vertici a valenza 3, minimo assoluto**. Sul **toro** χ=0 → **griglia perfetta,
+  zero difetti** — ed Eco (2018) usa davvero mondi-toro in produzione.
+- **La gravità di Super Mario Galaxy** (dal [codice decompilato](https://github.com/SMGCommunity/Petari/blob/master/src/Game/Gravity/PlanetGravityManager.cpp)):
+  non è mai derivata dalla mesh — è un campo di **15 tipi di volumi analitici** (punto, piano, cubo,
+  cono, disco, toro, filo…) con priorità; a pari priorità i vettori si sommano e si normalizza.
+  È il progetto di riferimento per «gravità bizzarre e custom»: campo separato dalla griglia.
+
+### 2. Distorsione radiale → accettata e legata alla taglia (mondo a N fisso)
 
 Una cella larga `w` al suolo è larga `w·r/R` a raggio `r`: una torre svasa salendo. Non si elimina.
 Le contromisure adottate:
@@ -206,10 +265,12 @@ src/planet.js   la matematica del cubed sphere — l'unica fonte di verità sull
 src/shader.js   la sua gemella GLSL: la funzione di deformazione condivisa da tutto
 src/world.js    memoria dei voxel (Map con chiave impacchettata) e generazione del terreno
 src/mesher.js   dai voxel ai buffer d'istanza, una faccia alla volta, con occlusione
+src/gusci.js       il mondo a gusci: bande, madre/figlie, terreno — il tipo predefinito
 src/cartesiano.js  il pianeta a reticolo cartesiano: cubi perfetti, zero distorsione
 src/props.js    i modelli 3D, generati a codice: cassa, albero, lampione, cespuglio, roccia, arco
 src/main.js     scena, camera orbitale, puntamento, pannello
 test/planet.test.mjs       bordi fra facce, inversa di Newton, patto di ogni mappatura
+test/gusci.test.mjs        indirizzi fra livelli, madre/figlie, larghezza limitata, torre continua
 test/distorsione.test.mjs  forma delle celle, misurata sulle mappature DAVVERO in uso
 tools/ottimizza-mappa.mjs  cerca i coefficienti della mappatura conforme (Nelder-Mead)
 ```
