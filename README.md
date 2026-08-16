@@ -164,10 +164,37 @@ Misurato dai test (`node test/gusci.test.mjs`):
 | torre alta 110 strati | ×3.8 e continua | limitata; **al raddoppio ×1.013** |
 | dove sta l'irregolarità | sulla superficie (svasatura) | su gusci interi, quasi tutti **sottoterra** |
 
-Al guscio di raddoppio la colonna prosegue come **2×2 blocchi più fini**: la torre resta dritta e
-della stessa larghezza fisica per sempre. La crosta generata sta per costruzione dentro UNA banda,
-quindi il terreno non attraversa mai una giunzione. Il preset **«Al raddoppio»** mette la
-superficie 3 strati sotto la giunzione, apposta per vederla lavorare.
+Sulle torri vale una distinzione onesta, misurata dai test:
+
+- il **muro a filo** (sopra il raddoppio si posano i 2×2 figli per corso) è **continuo** alle
+  giunzioni — ×1.01, nessuno scalino, i figli ricoprono la madre **al bit** — ma svasa come `r`,
+  perché è un settore angolare: geometria, non un difetto;
+- la **torre da giocatore** (un blocco per strato) resta **limitata per sempre**: larghezza fra
+  ~1 e ~2 attraverso qualunque numero di raddoppi, con un restringimento a metà a ogni
+  giunzione — una pagoda.
+
+La crosta generata sta per costruzione dentro UNA banda, quindi il terreno non attraversa mai
+una giunzione. Il tetto di costruzione è **due raddoppi sopra il suolo** (a taglia media: 268
+strati), e si scava fino al centro. Il preset **«Al raddoppio»** mette la superficie 3 strati
+sotto la giunzione, apposta per vederla lavorare.
+
+### La tenuta stagna, verificata e non promessa
+
+`test/tenuta.test.mjs` ricalcola l'esposizione delle facce **da zero, con un'implementazione di
+riferimento indipendente dal mesher**, e confronta faccia per faccia: una faccia mancante è un
+buco nel muro, una in più è sovradisegno. Scenari: mondi vergini di tre taglie, muro che
+attraversa un bordo di faccia, muro a filo attraverso il raddoppio, pagoda su **due** raddoppi,
+casa cava a cavallo di un angolo del cubo, scavo fino al nucleo, tempesta di 600 operazioni
+casuali. Risultato: **zero mancanti, zero in più, ovunque**.
+
+Il torchio ha già ripagato: rimuovere un blocco di roccia *materializzata* lo toglieva dalla mesh
+ma la cella restava implicitamente solida — un **muro fantasma** (invisibile ma solido), il caso
+peggiore per chi costruisce. Trovato ragionando sull'invariante, fissato, e ora coperto da una
+regressione dedicata.
+
+Nota per i test in locale: servono i moduli di three per Node —
+`mkdir -p node_modules/three && curl -sL https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js -o node_modules/three/three.module.js`
+(più `examples/jsm/utils/BufferGeometryUtils.js` e un `package.json` minimo; vedi la cartella).
 
 Implementazione: `src/gusci.js` (bande, indirizzo `(face,i,j,t)` col guscio assoluto `t`,
 madre/figlie), `aN` come attributo d'istanza nello shader (livelli diversi in un solo draw call),

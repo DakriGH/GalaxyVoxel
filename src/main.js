@@ -15,7 +15,7 @@ import {
   creaMaterialeVoxel, creaMaterialeCubo, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
 
-export const VERSIONE = 'v10 · 16-08-2026';
+export const VERSIONE = 'v11 · 16-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -413,7 +413,9 @@ function preparaRaggio(clientX, clientY) {
   ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
-  const Rout = world.R + world.maxK + 3;
+  // nel mondo a gusci il tetto teorico è altissimo: si marcia solo fin
+  // dove qualcuno ha COSTRUITO davvero
+  const Rout = gusci() ? world.R0 + world.maxCostruito + 2 : world.R + world.maxK + 3;
   const b = o.dot(d), c = o.dot(o) - Rout * Rout;
   const disc = b * b - c;
   if (disc < 0) return null;
@@ -599,23 +601,29 @@ function seminaProps() {
 }
 
 /** La dimostrazione: una colonna a due colori fino al tetto costruibile. */
+function dirDaCella(face, i, j, N) {
+  return planet.cellDir(face, i, j, N, [0, 0, 0]);
+}
+
 function colonnaDiProva() {
   const c = cellaBersaglio(false) || cellaBersaglio(true);
   if (!c) { avviso('Punta prima un punto del pianeta.'); return; }
   if (gusci()) {
     if (c.cart) { avviso('Nel nucleo non si alzano torri: siamo al centro.'); return; }
-    // Sale riempiendo TUTTI i discendenti della colonna: al guscio di
-    // raddoppio il blocco prosegue come 2×2 blocchi più fini — la torre
-    // resta della stessa larghezza fisica, per sempre.
-    const m0 = world.livelloDi(c.t);
+    // La torre DA GIOCATORE: un blocco per strato, quello che contiene il
+    // raggio della cella di partenza. Resta larga fra ~1 e ~2 PER SEMPRE:
+    // a ogni raddoppio si restringe a metà e riparte — una pagoda. (Il
+    // muro «a filo» si fa riempiendo i 2×2 figli: continuo, ma svasa
+    // come r, perché è un settore angolare.)
+    const Nc = world.Ndi(c.t);
+    const dirT = dirDaCella(c.face, c.i, c.j, Nc);
     for (let t = c.t; t <= world.maxT; t++) {
-      const dm = Math.min(world.livelloDi(t) - m0, 2);
-      const sc = 1 << dm;
-      for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) {
-        world.voxels.set(world.key(c.face, c.i * sc + a, c.j * sc + b, t),
-          (t - c.t) % 2 === 0 ? 8 : 10);
-      }
+      const q = world.cellaDaMondo(
+        dirT[0] * (world.R0 + t + 0.5), dirT[1] * (world.R0 + t + 0.5), dirT[2] * (world.R0 + t + 0.5));
+      if (!q || q.cart) continue;
+      world.voxels.set(world.key(q.face, q.i, q.j, q.t), (t - c.t) % 2 === 0 ? 8 : 10);
     }
+    world.maxCostruito = Math.max(world.maxCostruito, world.maxT);
     ricostruisci(spandiBordo(c, new Set([c.face])));
     return;
   }

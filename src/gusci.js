@@ -75,11 +75,14 @@ export class MondoGusci {
     this.uRShader = this.R0;
     this.N = N0 << m;                       // risoluzione al suolo (per la UI)
 
-    // Tetto di costruzione: ben oltre il prossimo raddoppio, ma senza
-    // superare due livelli sopra quello del suolo.
-    const maxT = Math.min((this.T[m + 2] ?? 1e9) - 2, this.tSuolo + Math.round(0.5 * this.R));
-    this.maxT = maxT;
-    this.maxK = maxT - this.tSuolo;
+    // Tetto di costruzione: DUE raddoppi sopra la banda del suolo — le
+    // torri li attraversano entrambi, ed è il collaudo che conta.
+    this.maxT = Math.min(this.T[Math.min(m + 3, MAX_M)] - 2, 4090);
+    this.maxK = this.maxT - this.tSuolo;
+
+    // Il tetto delle cose COSTRUITE finora: il puntamento parte da qui,
+    // non dal tetto teorico, o ogni mossa del mouse marcerebbe nel vuoto.
+    this.maxCostruito = this.tSuolo + Math.ceil(this.ampiezzaDi(this.R)) + 3;
 
     this.voxels = new Map();
     this.props = new Map();                 // i prop restano al mondo sfera
@@ -190,17 +193,22 @@ export class MondoGusci {
     const facce = new Set();
     if (c.cart) {
       const k = this.keyCart(c.x, c.y, c.z);
-      if (this.nucleo.has(k)) this.nucleo.delete(k);
-      else if (this.implicitoCart(c.x, c.y, c.z)) this.scavatiCart.add(k);
-      else return facce;
+      const cera = this.nucleo.has(k);
+      if (cera) this.nucleo.delete(k);
+      // ATTENZIONE: anche se il blocco era esplicito, la cella può essere
+      // implicitamente solida (roccia materializzata da uno scavo): senza
+      // marcarla scavata resterebbe solida-invisibile — un muro fantasma.
+      if (this.implicitoCart(c.x, c.y, c.z)) this.scavatiCart.add(k);
+      else if (!cera) return facce;
       facce.add(-1);                                  // -1 = il nucleo
       this.materializzaVicinato(c, facce);
       return facce;
     }
     const k = this.key(c.face, c.i, c.j, c.t);
-    if (this.voxels.has(k)) this.voxels.delete(k);
-    else if (this.implicito(c.face, c.i, c.j, c.t)) this.scavati.add(k);
-    else return facce;
+    const cera = this.voxels.has(k);
+    if (cera) this.voxels.delete(k);
+    if (this.implicito(c.face, c.i, c.j, c.t)) this.scavati.add(k);
+    else if (!cera) return facce;
     facce.add(c.face);
     this.materializzaVicinato(c, facce);
     return facce;
@@ -265,6 +273,7 @@ export class MondoGusci {
     }
     this.voxels.set(this.key(c.face, c.i, c.j, c.t), id);
     this.scavati.delete(this.key(c.face, c.i, c.j, c.t));
+    if (c.t > this.maxCostruito) this.maxCostruito = c.t;
     return new Set([c.face]);
   }
 
@@ -290,8 +299,11 @@ export class MondoGusci {
     return out;
   }
 
+  ampiezzaDi(R) {
+    return Math.max(2, R * 0.08);
+  }
   get ampiezza() {
-    return Math.max(2, this.R * 0.08);
+    return this.ampiezzaDi(this.R);
   }
 
   altezzaTerreno(face, i, j) {

@@ -95,32 +95,45 @@ const w = new MondoGusci({ m: 2, seed: 1337 });
   console.log(`  (a N fisso, stessa quota ${w.T[4] - w.tSuolo} strati: cella ×${aQuota(w.T[4] - w.tSuolo).toFixed(1)} — e continua a crescere)`);
 }
 
-// ----------------------------------- torre: larghezza fisica costante
+// --------------------- le DUE torri, e le due verità sulle larghezze
+//
+// (a) La colonna che riempie tutti i discendenti è un settore ANGOLARE:
+//     continua ai raddoppi (niente scalini) ma svasa come r — geometria,
+//     non un bug. È il muro «a filo»: sopra il raddoppio servono 2×2
+//     blocchi fini per corso, e restano perfettamente allineati.
+// (b) La torre da giocatore (UN blocco per strato) resta LIMITATA per
+//     sempre: larghezza in [~1, ~2], con un restringimento a metà a ogni
+//     raddoppio — una pagoda. È questa la torre «senza limiti».
 {
-  // colonna al centro della faccia 4, dal suolo fino oltre il raddoppio
   const wA = new MondoGusci({ m: 2, seed: 7, alRaddoppio: true });
-  const m0 = wA.livelloDi(wA.tSuolo), N = N0 << m0;
-  const i = N >> 1, j = N >> 1;
-  const larghezzaColonna = (t) => {
-    const dm = wA.livelloDi(t) - m0;
-    const sc = 1 << dm;                        // la colonna è sc×sc celle fini
+  const m0 = wA.livelloDi(wA.tSuolo);
+  const larghezzaPiena = (t) => {
+    const sc = 1 << (wA.livelloDi(t) - m0);
     return wA.larghezzaCella(t) * sc;
   };
+
+  // (a) continuità della colonna piena a ENTRAMBI i raddoppi
+  for (const tS of [wA.T[m0 + 1], wA.T[m0 + 2]]) {
+    const salto = larghezzaPiena(tS) / larghezzaPiena(tS - 1);
+    ok(Math.abs(salto - 1) < 0.05, `colonna piena: al raddoppio t=${tS} salta ×${salto.toFixed(3)}`);
+  }
+  // …e svasa come r, né più né meno
+  const svaso = larghezzaPiena(wA.maxT) / larghezzaPiena(wA.tSuolo);
+  const atteso = (wA.R0 + wA.maxT + 0.5) / (wA.R0 + wA.tSuolo + 0.5);
+  ok(Math.abs(svaso / atteso - 1) < 0.05,
+    `colonna piena: svasa ×${svaso.toFixed(2)} invece di ×${atteso.toFixed(2)} (≠ r/r₀)`);
+
+  // (b) la torre a un blocco per strato: limitata su TUTTA l'altezza,
+  // attraverso due raddoppi
   let lmin = Infinity, lmax = 0;
   for (let t = wA.tSuolo; t <= wA.maxT; t++) {
-    const L = larghezzaColonna(t);
+    const L = wA.larghezzaCella(t);
     lmin = Math.min(lmin, L); lmax = Math.max(lmax, L);
   }
-  // limitata per sempre (nel mondo a N fisso cresce senza limite)…
-  ok(lmax / lmin < 2.05, `torre: larghezza varia ×${(lmax / lmin).toFixed(2)} — doveva restare sotto ×2`);
-  // …e CONTINUA al raddoppio: la madre e le sue 2 figlie affiancate
-  // devono essere larghe uguali, o la torre farebbe un gradino visibile
-  const tS = wA.T[m0 + 1];
-  const salto = larghezzaColonna(tS) / larghezzaColonna(tS - 1);
-  ok(Math.abs(salto - 1) < 0.05, `al raddoppio la torre salta ×${salto.toFixed(3)}`);
-  console.log(`torre dal suolo (t=${wA.tSuolo}) al tetto (t=${wA.maxT}), raddoppio a t=${tS}:`);
-  console.log(`  larghezza della colonna: ${lmin.toFixed(2)} – ${lmax.toFixed(2)} (×${(lmax / lmin).toFixed(2)}, limitata) · al raddoppio ×${salto.toFixed(3)} ✓ continua`);
-  void i; void j;
+  ok(lmax < 2.05 && lmin > 0.9,
+    `torre a un blocco: larghezza ${lmin.toFixed(2)}–${lmax.toFixed(2)}, fuori da [~1, ~2]`);
+  console.log(`colonna piena: continua ai raddoppi (×~1.01) e svasa ×${svaso.toFixed(2)} = r/r₀ — geometria, non bug`);
+  console.log(`torre a un blocco (${wA.maxT - wA.tSuolo} strati, 2 raddoppi): larghezza ${lmin.toFixed(2)}–${lmax.toFixed(2)} ✓ LIMITATA per sempre`);
 }
 
 // ------------------------------------------------ la crosta non tocca i raddoppi
