@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GalaxyVoxel — sandbox di cubi su pianeti sferici</title>
-<meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, con cubed sphere e deformazione nel vertex shader.">
-<link rel="stylesheet" href="style.css?v=12">
+<meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, alla Super Mario Galaxy.">
+<link rel="stylesheet" href="style.css?v=13">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%235aa84f'/><rect x='13' y='1' width='6' height='6' fill='%23d6503c'/></svg>">
 </head>
 <body>
@@ -20,28 +20,59 @@
 
   <div class="corpo">
 
+    <!-- ============================================================ mondo -->
     <section>
-      <label class="etichetta" for="tipo">Tipo di mondo</label>
+      <label class="etichetta" for="tipo">Mondo</label>
       <select id="tipo">
-        <option value="gusci" selected>Gusci concentrici — la griglia raddoppia</option>
-        <option value="sfera">Cubed sphere — N fisso</option>
-        <option value="cartesiano">Reticolo cartesiano — cubi perfetti</option>
-        <option value="liscio">Mesh dinamica — niente griglia visibile</option>
+        <option value="gusci" selected>Gusci — cubi, la griglia raddoppia col raggio</option>
+        <option value="liscio">Mesh dinamica — niente griglia, pennello</option>
+        <option value="cartesiano">Reticolo cartesiano — cubi perfetti, gravità storta</option>
+        <option value="sfera">Cubed sphere a N fisso — il primo prototipo</option>
       </select>
-      <p class="nota" id="notaTipo">La griglia RADDOPPIA con il raggio: quando una cella diventa larga 2, si divide in 2×2. Larghezza sempre fra ~0.6 e ~2, torri di larghezza costante per sempre, giunzioni su gusci interi quasi tutti sottoterra: la distorsione sta verso il centro e si attenua salendo.</p>
+      <p class="nota" id="notaTipo"></p>
 
-      <label class="etichetta" for="taglia" style="margin-top:11px">Taglia del pianeta</label>
+      <label class="etichetta" for="taglia" style="margin-top:11px">Taglia</label>
       <select id="taglia"></select>
-      <label class="etichetta" for="mappa" style="margin-top:11px">Mappatura cubo → sfera</label>
-      <select id="mappa"></select>
-      <p class="nota">
-        Con la <b>tangente</b> metà superficie ha celle rettangolari fino a <b>1.41:1</b>.
-        Con <b>sinh</b> i due lati sono uguali <i>ovunque</i>. Cambiala e guarda la stessa
-        zona: è la differenza fra cubi e mattoni.
-      </p>
+
+      <div class="riga" style="margin-top:9px">
+        <label class="etichetta" for="seme" style="margin:0">Seme</label>
+        <input type="number" id="seme" value="1337" min="1" max="99999">
+        <button id="rigenera">Nuovo</button>
+      </div>
     </section>
 
-    <section>
+    <!-- ============================================================ numeri -->
+    <section class="griglia" id="statistiche"></section>
+
+    <!-- ============================================================ costruzione -->
+    <section id="sezCubi">
+      <span class="etichetta">Blocco</span>
+      <div id="tavolozza"></div>
+      <div id="sezProps">
+        <span class="etichetta" style="margin-top:11px">Modelli 3D</span>
+        <div id="tavolozzaProps"></div>
+        <label class="check"><input type="checkbox" id="piegaModelli" checked> Piega i modelli sulla curvatura</label>
+      </div>
+      <div class="modi">
+        <button id="modoCostruisci" class="attivo">Costruisci</button>
+        <button id="modoRimuovi">Rimuovi</button>
+      </div>
+      <button id="torre" class="largo" style="margin-top:8px">Torre di prova fino al tetto</button>
+      <button id="semina" class="largo" style="margin-top:6px">Semina alberi e sassi</button>
+    </section>
+
+    <section id="sezPennello">
+      <label class="etichetta" for="pennelloR">Pennello <span class="val" id="vPennello">2.5</span></label>
+      <input type="range" id="pennelloR" min="1" max="8" step="0.5" value="2.5">
+      <p class="nota">Clic scava, <b>Shift+clic</b> costruisce (o usa i due bottoni). Anche <b>Shift+rotella</b> cambia la misura.</p>
+      <div class="modi">
+        <button id="modoScava" class="attivo">Scava</button>
+        <button id="modoAggiungi">Aggiungi</button>
+      </div>
+    </section>
+
+    <!-- ============================================================ vista -->
+    <section id="sezVista">
       <label class="etichetta" for="vista">Vista</label>
       <select id="vista">
         <option value="0">Normale</option>
@@ -49,79 +80,25 @@
         <option value="2">Distorsione: celle sbieche</option>
         <option value="3">Prospettiva: quanto la guardi di striscio</option>
       </select>
-      <p class="nota" id="legenda" style="display:none">
-        <span id="legendaTxt"></span><br>
-        <span id="legendaNota">Le zone rosse dello <i>sbieco</i> sono gli otto spigoli del cubo: lì si incontrano
-        <b>tre</b> celle invece di quattro, quindi 360°/3 = 120°. Nessuna griglia a
-        quadrilateri su una sfera può evitarli — si può solo scegliere dove metterli.</span>
-      </p>
-    </section>
-
-    <section class="griglia">
-      <div><span class="lab">N (celle/faccia)</span><span class="val" id="vN">–</span></div>
-      <div><span class="lab">Raggio R</span><span class="val" id="vR">–</span></div>
-      <div><span class="lab">Celle per guscio</span><span class="val" id="vCelle">–</span></div>
-      <div><span class="lab">Facce disegnate</span><span class="val" id="vVoxel">–</span></div>
-      <div><span class="lab">Modelli 3D</span><span class="val" id="vProps">–</span></div>
-      <div><span class="lab">Altezza costruibile</span><span class="val" id="vAltezza">–</span></div>
-      <div><span class="lab">Distorsione/blocco</span><span class="val" id="vDist">–</span></div>
-      <div><span class="lab">Svasatura in cima</span><span class="val" id="vSvas">–</span></div>
-      <div><span class="lab">Griglia vs gravità</span><span class="val" id="vDisall">–</span></div>
-      <div><span class="lab">Generazione · FPS</span><span class="val"><span id="vGen">–</span> · <span id="vFps">–</span></span></div>
-    </section>
-
-    <section>
-      <span class="etichetta">Blocco</span>
-      <div id="tavolozza"></div>
-      <span class="etichetta" style="margin-top:11px">Modelli 3D</span>
-      <div id="tavolozzaProps"></div>
-      <div class="modi">
-        <button id="modoCostruisci" class="attivo">Costruisci</button>
-        <button id="modoRimuovi">Rimuovi</button>
-      </div>
-      <label class="check"><input type="checkbox" id="piegaModelli" checked> Piega i modelli sulla curvatura</label>
-      <p class="nota">
-        Spegnilo e guarda l'<b>arco</b>: un'impronta di 7 celle appoggiata rigida affonda al centro
-        o stacca agli estremi. Sulla cassa da 1 cella non si vede differenza — è la soglia
-        <code>R/8</code> che separa i due trattamenti.
-      </p>
-    </section>
-
-    <section>
-      <button id="torre" class="largo">Colonna di prova fino al tetto</button>
-      <button id="semina" class="largo" style="margin-top:6px">Semina alberi e sassi</button>
-      <p class="nota">
-        La colonna a due colori è il modo più rapido per <i>vedere</i> quanto svasa una torre
-        su questo pianeta.
-      </p>
-    </section>
-
-    <section>
+      <p class="nota" id="legenda" style="display:none"><span id="legendaTxt"></span></p>
+      <label class="check"><input type="checkbox" id="spigoli"> Segna gli 8 vertici del cubo</label>
       <label class="check"><input type="checkbox" id="ao" checked> Occlusione ambientale</label>
-      <label class="etichetta" for="gap" style="margin-top:11px">Stacco fra blocchi <span class="val" id="vGap">0.00</span></label>
+      <label class="etichetta" for="gap" style="margin-top:9px">Stacco fra blocchi <span class="val" id="vGap">0.00</span></label>
       <input type="range" id="gap" min="0" max="0.14" step="0.01" value="0">
-      <p class="nota">
-        A 0 le facce combaciano esattamente: i vertici sono la stessa funzione delle stesse
-        coordinate, quindi non restano fessure. Alzalo solo per vedere la griglia.
-      </p>
     </section>
 
-    <section class="riga">
-      <label class="etichetta" for="seme">Seme</label>
-      <input type="number" id="seme" value="1337" min="1" max="99999">
-      <button id="rigenera">Rigenera</button>
+    <section id="sezMappa">
+      <label class="etichetta" for="mappa">Mappatura cubo → sfera</label>
+      <select id="mappa"></select>
+      <p class="nota">Con la <b>tangente</b> metà superficie ha celle rettangolari; con <b>sinh</b> i lati sono uguali ma sbieche; la <b>conforme</b> è quadra quasi ovunque.</p>
     </section>
 
     <section class="riga" style="display:block">
       <label class="check"><input type="checkbox" id="autoRuota"> Rotazione automatica</label>
-      <label class="check"><input type="checkbox" id="spigoli"> Segna gli 8 spigoli</label>
     </section>
 
-    <p class="aiuto" style="margin-top:6px"><a href="lab.html" style="color:var(--acc)">▶ Laboratorio delle griglie</a> — tutte le famiglie a confronto, sullo stesso metro.</p>
-    <p class="aiuto">
-      <b>Trascina</b> per orbitare · <b>rotella</b> per zoom · <b>clic</b> per piazzare ·
-      <b>Shift+clic</b> per rimuovere.
-    </p>
+    <p class="aiuto"><a href="lab.html" style="color:var(--acc)">▶ Laboratorio delle griglie</a> — tutte le famiglie a confronto.</p>
+    <p class="aiuto" id="aiutoComandi"></p>
   </div>
 </div>
 
@@ -136,6 +113,6 @@
   }
 }
 </script>
-<script type="module" src="src/main.js?v=12"></script>
+<script type="module" src="src/main.js?v=13"></script>
 </body>
 </html>
