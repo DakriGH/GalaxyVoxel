@@ -19,6 +19,7 @@ progetto, e il vincolo che la genera è spiegato subito sotto.
 | mondo | cubi veri | griglia allineata alla gravità | prezzo (misurato) |
 |---|---|---|---|
 | **Gusci** (predefinito) | ✓ | ✓ | 8 vertici a 120° dove tre celle si incontrano — restringibili, non eliminabili |
+| **Mondo piatto, vista curva** | ✓ perfetti | ✓ (il «su» è y) | il mondo è un toro piatto e la sfera è solo lo shader: zero singolarità, ma il pianeta non ha un «fuori» coerente — la sfera è diversa per ogni osservatore, con un polo che ti segue |
 | **Mesh dinamica** | ✗ (materia continua) | — | nessuna griglia visibile: distorsione zero per costruzione |
 | **Reticolo cartesiano** | ✓ perfetti | ✗ 31.9° medi, 54.7° max | la superficie è una scalinata ovunque tranne in 6 punti |
 | Cubed sphere a N fisso | ✓ | ✓ | come i gusci, più celle che si allargano salendo senza limite (il primo prototipo, tenuto per confronto e modelli 3D) |
@@ -147,6 +148,73 @@ scambi per una soluzione.
 dei codici scientifici (Rhea, p4est: cubed sphere + octree). Rispetto a Blocky Planet: pianeta
 pieno invece di nucleo cavo, mappatura quasi-conforme invece di equal-area.
 
+## Il mondo piatto con vista curva (`src/piatto.js`, shader `PIEGA`)
+
+La quarta via, e la più radicale: **non è la griglia a distorcersi, ma il modo in cui la si vede**.
+Il mondo è una griglia piatta W×H che si richiude su se stessa (un toro, come Pac-Man): cubi
+perfetti, **zero singolarità** — perché il toro ha caratteristica di Eulero 0, e su di lui una
+griglia di quadrilateri esiste *perfetta*. Tutta la logica (vicinato, scavo, costruzione,
+collisioni, puntamento) vive nello spazio piatto con modulo. La sfera nasce nel vertex shader:
+ogni vertice viene riportato nella copia del toro più vicina al giocatore e arrotolato attorno a
+lui — la distanza orizzontale `d` diventa un angolo `d/R`, la quota `y` un raggio `R+y`. È una
+mappa **azimutale-equidistante centrata sul giocatore**. WASD cammina: il pianeta gira sotto i
+piedi e non finisce mai.
+
+Cosa è **esatto**, misurato da `test/piatto.test.mjs`: i cubi (una casa 9×9 con tetto non ha un
+solo gap: sono cubi veri), il wrap (rumore periodico campionato su un toro in R⁴: cucitura
+invisibile), il puntamento (inversa analitica della mappa, errore 10⁻¹²).
+
+Cosa **costa**, e dove — perché la distorsione non sparisce, si sposta:
+
+| distanza dal giocatore | distorsione della cella | dove |
+|---|---|---|
+| 2 | 0.1% | a due passi |
+| 8 | 1.1% | un edificio |
+| 16 | 4.5% | un isolato |
+| 30 | 15% | l'orizzonte |
+| 48 | 36% | oltre l'orizzonte |
+| 96 | 100% | l'antipode: **un** punto singolare |
+
+Entro `~0.55·R` dal giocatore la distorsione è sotto il 5% — un villaggio intero perfetto — e
+soprattutto **segue il giocatore**: non c'è un posto storto sul mondo, ce n'è uno storto rispetto a
+chi guarda, sempre dalla parte opposta. La sfera si chiude all'antipode; gli angoli del quadrato
+W×H (21% del toro, che un cerchio di raggio W/2 non copre) vengono saturati lì. Da dentro zero, da
+fuori un polo mobile. Gli slider *Piegatura* (0 = il mondo com'è davvero) e *Raggio apparente*
+servono a vederlo.
+
+**Le quattro domande dure, con le risposte trovate** (fonti lette, tre progetti che hanno fatto
+la stessa cosa in modo indipendente):
+
+- **Collisioni** — nello spazio piatto, sempre. È così in Eco, in [spheretest](https://github.com/Jeija/spheretest)
+  (fork di Minetest del 2016: `collision.cpp` con wrap delle coordinate), in Curved World («zero
+  impatto su fisica, collider, AI, pathfinding»). La piegatura esiste solo dentro il vertex shader.
+- **Multiplayer con camere diverse** — regge, per costruzione: lo stato condiviso è il toro piatto
+  (server autorevole), ogni client piega *tutto* attorno al proprio centro, compresi gli altri
+  giocatori. Lo shader vero di Eco lo dimostra: nel modkit ufficiale c'è `Curved/Avatar`, gli
+  avatar altrui passano dallo stesso `curve()` del terreno; le posizioni di rete sono piatte e
+  uguali per tutti. Ogni giocatore vede una sfera diversa, centrata su di sé, ma A vede B dove B è
+  davvero. Nessuna fonte riporta un problema di coerenza; quelli riportati sono altri: culling della
+  CPU che scarta mesh prima della piegatura, ombre da includere nel passaggio, luci e particelle
+  fuori dal vertex shader da spostare a mano (`AdjustTransformToCurve.cs` in Eco), raycast del
+  mouse da «spiegare» (fatto: `spiegaPunto`).
+- **Forme non sferiche** — si cambia la *funzione di piega* (cilindro, «little planet», spirale:
+  Curved World ne ha undici), non l'oggetto: nel modello piegato una ciambella non è un oggetto
+  fisico, è un altro shader. Chi vuole cubi e ciambelle *veri* (Mario Galaxy) usa mesh reali con
+  la gravità per campo.
+- **Pianeti multipli e vista dall'orbita** — è **il limite vero di questa via**, e nessuna fonte lo
+  aggira: «one cannot go to space and observe the planet as a whole» (voxel.wiki); Eco non ha
+  spazio né secondo pianeta; spheretest disegna solo fino a 90° dal giocatore («the planet edges
+  are very glitchy»); lo snippet gamedev.net: «breaks down if you want two spherical planets next
+  to one another». Non esiste *una* sfera globale — quindi non c'è un fuori da cui guardarne due.
+
+**Convergenza indipendente**, letta nel codice: lo shader di Eco (`CurvedHelper.cginc`:
+`angle = d/radius; sincos; y diventa raggio`, con `inverseCurve` per tornare alle coordinate
+piatte) e quello di spheretest (`angle = d/rp`, «9 possible minimal distances to the same
+mapblock» per il wrap) sono la stessa formula di `PIEGA` in `src/shader.js` — scritta prima di
+leggerli. La matematica lo impone: Theorema Egregium, il piano non si piega sulla sfera senza
+strappare, quindi *qualunque* piegatura è una proiezione con la distorsione da qualche parte, e
+l'azimutale-equidistante è quella che la mette più lontano da chi guarda.
+
 ## La mesh dinamica (`src/liscio.js`)
 
 Campo di densità su reticolo cartesiano + marching cubes (tri table da three.js r170, verificata:
@@ -187,6 +255,7 @@ agli estremi — l'interruttore «piega i modelli» sull'arco da 7 celle lo most
 src/planet.js      cubed sphere: mappature, inversa, vicini fra facce — l'unica fonte di verità
 src/shader.js      la gemella GLSL: gvxDir condivisa da voxel, prop, cursore
 src/gusci.js       il mondo a gusci: bande, madre/figlie, roccia implicita, nucleo — predefinito
+src/piatto.js      il mondo piatto con wrap (toro); la piegatura è in shader.js (PIEGA)
 src/liscio.js      la mesh dinamica: campo + marching cubes + pennello
 src/cartesiano.js  il reticolo cartesiano
 src/world.js       il cubed sphere a N fisso (primo prototipo) e il rumore del terreno
@@ -200,6 +269,7 @@ test/planet.test.mjs       bordi fra facce, inversa, patto di ogni mappatura
 test/distorsione.test.mjs  forma delle celle, sulle mappature davvero in uso
 test/gusci.test.mjs        livelli, madre/figlie, larghezza limitata, scavo al centro, laghi
 test/tenuta.test.mjs       nessun buco nei muri, nessun muro fantasma (riferimento indipendente)
+test/piatto.test.mjs       wrap esatto, curva della distorsione con la distanza, inversa della piega
 tools/ottimizza-mappa.mjs  cerca i coefficienti della mappatura conforme
 tools/singolarita.mjs      modello di cosa succede spargendo le singolarità
 ```
