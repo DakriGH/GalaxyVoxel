@@ -44,6 +44,7 @@ quanto è lontana da un quadrato, pesata sull'area):
 | **Esagoni** (Goldberg) | **no** | 32% | 0% | **0.28** |
 | Ottaedro quad-izzato | sì | 56% | 29% | 1.00 |
 | Cubo «smussato» (spargi-difetto) | sì | 38% | 33% | 1.00 |
+| Anticubo (trapezoedro) | sì | 100% | 91% | 1.00 |
 
 Tre fatti senza appello: **spargere i difetti peggiora sempre** (rombododecaedro, ottaedro, cubo
 smussato — misurato, non stimato); la **conforme è la migliore disposizione a quadrilateri**;
@@ -76,6 +77,39 @@ fallito onesto.
   *quasi*-conforme con un limite sulla scala, non conforme pura.
 - **Blocky Planet**: agli angoli «una casa si ripiega su se stessa e i blocchi si sovrascrivono» —
   la conferma indipendente che il problema visto qui è il problema, non un bug del nostro codice.
+- **La teoria dice perché spargere non aiuta**: le singolarità si comportano come cariche
+  (Bunin 2008: il logaritmo della taglia di cella obbedisce a Poisson), l'energia dominante è
+  ∝ Σ indici² (Viertel–Osting), quindi ogni coppia 3/5 aggiunta la alza; i minimi hanno
+  singolarità semplici, isolate e ben distribuite. E la sfera *tonda* preferirebbe le 8
+  singolarità ai vertici dell'**antiprisma** quadrato, non del cubo (Thomson N=8; Jezdimirović,
+  Chemin, Remacle 2023) — l'ho costruito nel laboratorio come «Anticubo»: come *griglia di celle*
+  è peggio del cubo (0.600 contro 0.302 a parità di mappa), perché le facce ad aquilone partono
+  storte. Vince per un campo continuo, non per dei blocchi. Un altro esperimento fallito onesto.
+- **La conforme pura non conviene**: Putman & Lin 2007 — ortogonale ovunque ma 120° allo spigolo,
+  8.5° fuori squadra già al primo punto adiacente, e celle minime che scalano come `N^(-4/3)`;
+  Purser (NOAA): «risoluzione illimitata attorno agli spigoli». Da qui il limite di scala nella
+  nostra *quasi*-conforme.
+
+**Cosa hanno proposto gli altri per gli otto angoli** — dal thread Hacker News su Blocky Planet
+(900 punti, 123 commenti letti tutti), da reddit e dai devlog:
+
+| proposta | chi | cosa ne è | nel nostro sito |
+|---|---|---|---|
+| sfera geodetica / icosaedro | mikepurvis | più uniforme, ma «you're never going to avoid the special nodes» e coordinate peggiori | ottaedro e rombododecaedro nel laboratorio: peggio |
+| esagoni + 12 pentagoni | PlanetSmith, PlanetKit | funziona, ma «there's just something satisfying about cubic blocks» (Bowerbyte) | Goldberg nel laboratorio: picco 0.28 |
+| **toro** | mrtracy, fritzo, Eco | griglia perfetta a ogni strato; costo: tre antipodi, «you can never reach the north pole» | prossimo passo |
+| calotte polari proibite («barrel») | scotty79 | sposta il difetto in due zone non costruibili | anelli di latitudine nel laboratorio (DSP) |
+| lasciare gli angoli così | Bowerbyte | «preferisco *wonky* a *dead zones*»; card_zero: «triplets of blocks where turning twice gets you back», città a sei direzioni | è quello che facciamo, con i laghi come cerotto dichiarato |
+| non scavare fino al nucleo | reactordev, skybrian | elimina i blocchi schiacciati; Bowerbyte: «costringerebbe a pianeti molto più grandi» | noi scaviamo fino al cuore, con la roccia implicita |
+| rimpicciolire il giocatore verso il centro | s0a | ogni strato con lo stesso numero di blocchi; mcfry: «il blocco in fondo resta un triangolo»; Bowerbyte: «evito i trucchi di distorsione spaziale» | scartato per la stessa ragione |
+| mesh liscia (Astroneer, Space Engineers, Planet Nomads) | voxel.wiki | «l'unico metodo davvero continuo»; la griglia riaffiora solo negli strumenti «piano-griglia vs piano-gravità» | Mesh dinamica nel sandbox |
+
+Sotto la mesh liscia, i giochi veri usano una griglia **cartesiana** (Space Engineers: octree
+`Vector3I` con foglie 16³, forma da heightmap a 6 facce; Astroneer: densità + marching cubes,
+ripolygonizzato solo il chunk toccato; No Man's Sky: «octree su cubi proiettati su sfere»). Nessuno
+la vede nel paesaggio; riaffiora nel *Leveling Block* di Astroneer, che spiana «allineato alla
+griglia voxel del pianeta» — cioè non alla gravità. È esattamente il conflitto del nostro reticolo
+cartesiano, reso invisibile dalla superficie liscia.
 
 ---
 

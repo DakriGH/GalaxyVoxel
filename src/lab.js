@@ -139,7 +139,11 @@ function verdetto() {
   Otto vertici a 120° ci sono <i>sempre</i>, in qualunque famiglia a quadrilateri; si può solo scegliere dove metterli e
   quanto stretta è la zona che disturbano. Il <b>cubed sphere conforme</b> è la disposizione con la superficie
   disturbata più piccola (15%, e solo 3% grave) — spargere le singolarità (rombododecaedro, ottaedro, cubo smussato)
-  <b>peggiora</b>, misurato, non stimato.</p>
+  <b>peggiora</b>, misurato, non stimato. Anche l'<b>anticubo</b> — che la teoria dei cross-field indica come
+  disposizione ottima delle 8 singolarità sulla sfera tonda (Thomson N=8; Jezdimirović, Chemin, Remacle 2023) —
+  come griglia di <i>celle</i> è peggio: le facce ad aquilone partono storte. Vince per un campo continuo, non
+  per dei blocchi. E la letteratura spiega perché spargere non aiuta: le singolarità si comportano come cariche
+  (Bunin 2008), l'energia dominante è ∝ Σ indici² (Viertel–Osting), quindi ogni coppia 3/5 aggiunta la alza.</p>
   <p><b>Le due uscite vere dal vincolo</b> sono cambiare poligono o togliere la griglia:</p>
   <ul>
     <li><b>Esagoni</b>: il picco scende da 1.00 a 0.28 — un pentagono fra esagoni è un difetto mite, non un mulinello

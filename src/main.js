@@ -16,7 +16,7 @@ import {
   creaMaterialeVoxel, creaMaterialeCubo, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
 } from './shader.js';
 
-export const VERSIONE = 'v13 · 17-08-2026';
+export const VERSIONE = 'v14 · 17-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },

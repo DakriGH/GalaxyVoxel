@@ -345,3 +345,57 @@ FAMIGLIE.push({
   difetti: '8 dischi di transizione dolce, con un vertice a 120° al centro di ciascuno',
   celle: (N) => cuboSmussato(N, 0.42), quad: true,
 });
+
+// ------------------------------- 8. ANTICUBO (trapezoedro tetragonale)
+// La letteratura di quad remeshing (Jezdimirović-Chemin-Remacle 2023, e
+// il problema di Thomson per N=8) dice che sulla sfera TONDA il campo più
+// liscio mette le 8 singolarità ai vertici dell'ANTIPRISMA quadrato, non
+// del cubo: due quadrati sfalsati di 45°. Il poliedro duale è il
+// trapezoedro tetragonale: 8 facce a "aquilone", 8 vertici di valenza 3
+// (le singolarità) e 2 poli REGOLARI di valenza 4. Costruito qui per
+// misurarlo sullo stesso metro del cubo: se davvero è meglio, si vede.
+function anticubo(N) {
+  // vertici dell'antiprisma quadrato (le 8 singolarità), su una sfera
+  const alt = 0.42;                              // metà altezza normalizzata
+  const anello = (z, fase) => [0, 1, 2, 3].map((k) => {
+    const a = fase + (k * Math.PI) / 2;
+    const r = Math.sqrt(1 - z * z);
+    return [r * Math.cos(a), z, r * Math.sin(a)];
+  });
+  const su = anello(alt, 0), giu = anello(-alt, Math.PI / 4);
+  const N_ = [0, 1, 0], S_ = [0, -1, 0];
+  // Le 8 facce del trapezoedro: aquiloni con un polo, due vertici di un
+  // anello adiacenti fra loro... no: l'aquilone ha vertici (polo, su_k,
+  // giu_j, su_k+1) dove giu_j sta fra su_k e su_k+1. Quattro con N, quattro con S.
+  const facce = [];
+  for (let k = 0; k < 4; k++) {
+    facce.push([N_, su[k], giu[k], su[(k + 1) % 4]]);            // aquiloni nord
+    facce.push([S_, giu[k], su[(k + 1) % 4], giu[(k + 1) % 4]]); // aquiloni sud
+  }
+  const out = [];
+  for (const F of facce) {
+    // winding antiorario visto da fuori
+    let P = F.map(norm);
+    const nrm = cross(sub(P[1], P[0]), sub(P[3], P[0]));
+    const c = norm(add(add(P[0], P[1]), add(P[2], P[3])));
+    if (dot(nrm, c) < 0) P = [P[0], P[3], P[2], P[1]];
+    const n2 = Math.max(2, Math.round(N * 0.9));
+    for (let i = 0; i < n2; i++) for (let j = 0; j < n2; j++) {
+      const v = [];
+      for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        const u = (i + a) / n2, w = (j + b) / n2;
+        v.push(norm(add(add(mul(P[0], (1 - u) * (1 - w)), mul(P[1], u * (1 - w))),
+          add(mul(P[2], u * w), mul(P[3], (1 - u) * w)))));
+      }
+      out.push({ v, k: 0 });
+    }
+  }
+  return out;
+}
+
+FAMIGLIE.push({
+  id: 'anticubo', nome: 'Anticubo (trapezoedro) — esperimento',
+  breve: 'La letteratura dice che sulla sfera tonda il CAMPO più liscio mette le 8 singolarità ai vertici dell\'antiprisma quadrato (Thomson N=8, Jezdimirović 2023). Ma come GRIGLIA di celle è peggio del cubo: le facce ad aquilone partono già storte (0.600 contro 0.302 a parità di mappa). Vince per un campo continuo, non per dei blocchi.',
+  difetti: '8 vertici a valenza 3 in due quadrati sfalsati di 45°; poli regolari — ma celle ad aquilone ovunque',
+  celle: (N) => anticubo(N), quad: true,
+});
