@@ -6,6 +6,7 @@ import { World, BLOCKS } from './world.js';
 import { MondoCartesiano } from './cartesiano.js';
 import { MondoGusci } from './gusci.js';
 import { MondoLiscio } from './liscio.js';
+import { MondoPiatto } from './piatto.js';
 import { PROPS } from './props.js';
 import * as planet from './planet.js';
 import { cellFromWorld, faccaDIngresso, neighbor, impostaMappa, MAPPE, radiusForN } from './planet.js';
@@ -14,9 +15,10 @@ import {
 } from './mesher.js';
 import {
   creaMaterialeVoxel, creaMaterialeCubo, creaMaterialeProp, creaMaterialeCursore, geometriaBordiCubo,
+  creaMaterialePiatto, creaMaterialeCursorePiatto,
 } from './shader.js';
 
-export const VERSIONE = 'v14 · 17-08-2026';
+export const VERSIONE = 'v15 · 17-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -91,6 +93,10 @@ let tipoMondo = 'gusci';   // gusci | sfera | cartesiano
 const cart = () => tipoMondo === 'cartesiano';
 const gusci = () => tipoMondo === 'gusci';
 const liscio = () => tipoMondo === 'liscio';
+const piatto = () => tipoMondo === 'piatto';
+// centro di vista nel mondo piatto (in coordinate piatte) e uniform condivisi
+const vistaPiatta = { cx: 0, cz: 0, R: 40, piega: 1 };
+let matCursPiatto = null;
 let meshLiscio = null, matLiscio = null, pennelloR = 2.5;
 
 // Nel mondo a gusci la taglia scelta si traduce nel livello della banda.
@@ -116,6 +122,7 @@ function caricaPianeta(N, seed, nomeMappa) {
   world = cart() ? new MondoCartesiano(radiusForN(N), seed)
     : gusci() ? new MondoGusci({ ...TAGLIE_GUSCI[N], seed })
     : liscio() ? new MondoLiscio(radiusForN(N) * 0.75, seed, N >= 64 ? 1.25 : 1)
+    : piatto() ? new MondoPiatto(N * 4, N * 4, seed)
     : new World(N, seed);
   const tGen = performance.now() - t0;
 
@@ -135,11 +142,20 @@ function caricaPianeta(N, seed, nomeMappa) {
   if (cursore) { scene.remove(cursore); cursore.material.dispose(); }
 
   matVoxel = cart() ? creaMaterialeCubo()
+    : piatto() ? creaMaterialePiatto()
     : creaMaterialeVoxel(world.N ?? 16, world.uRShader ?? world.R);
   matVoxel.userData.uniforms.uGap.value = gap;
   matVoxel.userData.uniforms.uAO.value = $('ao').checked ? 1 : 0;
-  if (!cart()) matVoxel.userData.uniforms.uVista.value = vista;
+  if (matVoxel.userData.uniforms.uVista) matVoxel.userData.uniforms.uVista.value = vista;
 
+  if (piatto()) {
+    // il «raggio» apparente: la circonferenza del toro fa un giro completo
+    vistaPiatta.R = world.R;
+    vistaPiatta.cx = world.W / 2; vistaPiatta.cz = world.H / 2;
+    const u = matVoxel.userData.uniforms;
+    u.uRaggio.value = vistaPiatta.R; u.uPeriodo.value.set(world.W, world.H);
+    u.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz); u.uPiega.value = vistaPiatta.piega;
+  }
   if (liscio()) {
     meshVoxel = null;
     if (!matLiscio) matLiscio = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -182,7 +198,7 @@ function caricaPianeta(N, seed, nomeMappa) {
   // La sfera scura di cortesia serve solo ai mondi senza roccia implicita:
   // nel mondo a gusci coprirebbe lo scavo verso il cuore.
   nucleo = null;
-  if (!gusci()) {
+  if (!gusci() && !piatto()) {
     nucleo = new THREE.Mesh(
       new THREE.SphereGeometry(world.coreR, 64, 48),
       new THREE.MeshLambertMaterial({ color: 0x3a3038 }),
@@ -191,7 +207,7 @@ function caricaPianeta(N, seed, nomeMappa) {
   }
 
   alone = new THREE.Mesh(
-    new THREE.SphereGeometry(world.R * 1.11 + world.maxK, 48, 36),
+    new THREE.SphereGeometry(piatto() ? vistaPiatta.R * 1.12 : world.R * 1.11 + world.maxK, 48, 36),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       vertexShader: `varying vec3 vN; varying vec3 vP;
@@ -202,24 +218,46 @@ function caricaPianeta(N, seed, nomeMappa) {
         gl_FragColor = vec4(vec3(0.30,0.52,0.95) * f * 0.9, f * 0.75); }`,
     }),
   );
+  if (piatto()) alone.position.set(0, -vistaPiatta.R, 0);
   scene.add(alone);
 
   if (spigoli) { scene.remove(spigoli); spigoli.geometry.dispose(); spigoli.material.dispose(); }
   spigoli = segnaSpigoli();
-  spigoli.visible = $('spigoli').checked && !cart() && !liscio();
+  spigoli.visible = $('spigoli').checked && !cart() && !liscio() && !piatto();
   scene.add(spigoli);
 
+  if (matCursPiatto) { matCursPiatto.dispose(); matCursPiatto = null; }
+  if (piatto()) {
+    matCursPiatto = creaMaterialeCursorePiatto();
+    matCursPiatto.uniforms.uRaggio.value = vistaPiatta.R;
+    matCursPiatto.uniforms.uPeriodo.value.set(world.W, world.H);
+    matCursPiatto.uniforms.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
+    matCursPiatto.uniforms.uPiega.value = vistaPiatta.piega;
+    cursoreCart = new THREE.LineSegments(geometriaBordiCubo(), matCursPiatto);
+    cursoreCart.frustumCulled = false; cursoreCart.visible = false;
+    scene.add(cursoreCart);
+  }
   matCursore = creaMaterialeCursore(world.N, world.uRShader ?? world.R);
   cursore = new THREE.LineSegments(geometriaBordiCubo(), matCursore);
   cursore.frustumCulled = false;
   cursore.visible = false;
   scene.add(cursore);
 
-  const d = world.R * 2.6;
-  camera.position.set(d * 0.55, d * 0.5, d * 0.65);
-  controls.minDistance = world.R + Math.min(world.maxK, 12) + 3;
-  controls.maxDistance = world.R * 9;
-  controls.target.set(0, 0, 0);
+  if (piatto()) {
+    // il centro di vista è sempre all'origine dopo la piegatura: la
+    // camera orbita attorno al «giocatore», non attorno al pianeta
+    camera.position.set(0, 26, 34);
+    controls.minDistance = 4;
+    controls.maxDistance = world.R * 4;
+    controls.target.set(0, 4, 0);
+    controls.enablePan = false;
+  } else {
+    const d = world.R * 2.6;
+    camera.position.set(d * 0.55, d * 0.5, d * 0.65);
+    controls.minDistance = world.R + Math.min(world.maxK, 12) + 3;
+    controls.maxDistance = world.R * 9;
+    controls.target.set(0, 0, 0);
+  }
   controls.update();
 
   aggiornaPannello(tGen);
@@ -297,7 +335,18 @@ function spandiBordo(c, facce) {
   return facce;
 }
 
+/** Il mondo piatto visto dal mesher cartesiano: stesse chiavi (x,y,z), vicini con wrap. */
+function adattatorePiatto() {
+  return {
+    voxels: world.voxels,
+    decodifica: (k, o) => world.decodifica(k, o),
+    solido: (x, y, z) => world.solido(x, y, z),
+    R: world.R, maxK: 4,
+  };
+}
+
 function geometriaMondo() {
+  if (piatto()) return costruisciGeometriaCartesiana(adattatorePiatto());
   if (cart()) return costruisciGeometriaCartesiana(world);
   if (gusci()) return costruisciGeometriaGusci(world);
   return costruisciGeometria(world);
@@ -320,7 +369,7 @@ function ricostruisci(facce) {
 }
 
 function ricostruisciProps() {
-  if (cart() || gusci() || liscio()) return;   // i prop restano al mondo sfera, per ora
+  if (cart() || gusci() || liscio() || piatto()) return;   // i prop restano al mondo sfera, per ora
   for (const p of PROPS) {
     const geo = costruisciProps(world, p.id);
     const vecchia = meshProps.get(p.id);
@@ -356,6 +405,7 @@ function contaProps() {
  * e resta valido qualunque deformazione si aggiunga in futuro.
  */
 function punta(clientX, clientY) {
+  if (piatto()) return puntaPiatto(clientX, clientY);
   if (liscio()) return puntaLiscio(clientX, clientY);
   if (cart()) return puntaCartesiano(clientX, clientY);
   if (gusci()) return puntaGusci(clientX, clientY);
@@ -401,6 +451,71 @@ function puntaGusci(clientX, clientY) {
       return { hit: colpita, place };
     }
     prevS = s;
+  }
+  return null;
+}
+
+/** La piegatura, in JS: identica al GLSL, per il puntamento e il cursore. */
+function piegaPunto(px, py, pz) {
+  const W = world.W, H = world.H, R = vistaPiatta.R;
+  let lx = px - vistaPiatta.cx, lz = pz - vistaPiatta.cz;
+  lx -= W * Math.floor(lx / W + 0.5); lz -= H * Math.floor(lz / H + 0.5);
+  const d = Math.hypot(lx, lz);
+  const piattoV = [lx, py, lz];
+  if (d < 1e-5) return [0, py * vistaPiatta.piega + piattoV[1] * (1 - vistaPiatta.piega), 0];
+  const th = Math.min(d / R, Math.PI), r = R + py;
+  const sf = [(lx / d) * r * Math.sin(th), r * Math.cos(th) - R, (lz / d) * r * Math.sin(th)];
+  const t = vistaPiatta.piega;
+  return [piattoV[0] * (1 - t) + sf[0] * t, piattoV[1] * (1 - t) + sf[1] * t, piattoV[2] * (1 - t) + sf[2] * t];
+}
+
+/**
+ * Inversa della piegatura per un punto DELLO SCHERMO. Il raggio della camera
+ * vive nello spazio piegato; il mondo nello spazio piatto. Si marcia lungo il
+ * raggio piegato e, per ogni punto, si «spiega» invertendo la mappa
+ * azimutale (è invertibile finché th < π): la cella piatta si legge lì.
+ */
+function spiegaPunto(qx, qy, qz) {
+  const R = vistaPiatta.R;
+  if (vistaPiatta.piega < 0.5) return [qx + vistaPiatta.cx, qy, qz + vistaPiatta.cz];
+  const r = Math.hypot(qx, qy + R, qz);
+  const y = r - R;
+  const th = Math.acos(Math.max(-1, Math.min(1, (qy + R) / (r || 1e-9))));
+  const d = th * R;
+  const h = Math.hypot(qx, qz) || 1e-9;
+  return [vistaPiatta.cx + (qx / h) * d, y, vistaPiatta.cz + (qz / h) * d];
+}
+
+function puntaPiatto(clientX, clientY) {
+  const rect = tela.getBoundingClientRect();
+  ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  // marcia nello spazio piegato, campiona il mondo piatto
+  let prev = null, pk = null;
+  const lim = vistaPiatta.R * Math.PI * 0.95;   // oltre th≈π la mappa non è invertibile
+  for (let t = 0; t < 400; t += 0.12) {
+    const q = [o.x + d.x * t, o.y + d.y * t, o.z + d.z * t];
+    const p = spiegaPunto(q[0], q[1], q[2]);
+    if (Math.hypot(p[0] - vistaPiatta.cx, p[2] - vistaPiatta.cz) > lim) break;
+    if (p[1] < world.minK - 1) break;
+    const x = Math.floor(p[0]), y = Math.floor(p[1]), z = Math.floor(p[2]);
+    const k = world.key(x, y, z);
+    if (k === pk) continue;
+    if (world.voxels.has(k)) {
+      // faccia d'ingresso in spazio piatto: asse col massimo scostamento dal centro
+      const fx = p[0] - (x + 0.5), fy = p[1] - (y + 0.5), fz = p[2] - (z + 0.5);
+      const ax = Math.abs(fx), ay = Math.abs(fy), az = Math.abs(fz);
+      let place;
+      if (ax >= ay && ax >= az) place = { x: x + Math.sign(fx), y, z };
+      else if (ay >= az) place = { x, y: y + Math.sign(fy), z };
+      else place = { x, y, z: z + Math.sign(fz) };
+      if (world.solido(place.x, place.y, place.z)) place = prev;
+      return { hit: { x, y, z }, place };
+    }
+    if (world.solido(x, y, z)) return { hit: null, place: prev };
+    pk = k; prev = { x, y, z };
   }
   return null;
 }
@@ -522,11 +637,13 @@ function cellaBersaglio(rimuovi) {
   const p = bersaglio.place;
   if (!p) return null;
   if (cart()) return Math.hypot(p.x + 0.5, p.y + 0.5, p.z + 0.5) > world.R + world.maxK ? null : p;
+  if (piatto()) return p.y > world.maxK ? null : p;
   if (gusci()) return !p.cart && p.t > world.maxT ? null : p;
   return p.k > world.maxK ? null : p;
 }
 
 function aggiornaCursore() {
+  if (!cursore) return;
   const rimuovi = modo === 'rimuovi';
   const c = cellaBersaglio(rimuovi);
   if (!c) { cursore.visible = false; if (cursoreCart) cursoreCart.visible = false; return; }
@@ -537,6 +654,13 @@ function aggiornaCursore() {
     cursoreCart.position.set(c.p[0], c.p[1], c.p[2]);
     cursoreCart.scale.setScalar(pennelloR);
     cursoreCart.material.color.set(rimuovi ? 0xff5a4a : 0xffffff);
+    return;
+  }
+  if (piatto()) {
+    cursore.visible = false;
+    cursoreCart.visible = true;
+    matCursPiatto.uniforms.uCella.value.set(c.x, c.y, c.z);
+    matCursPiatto.uniforms.uColore.value.set(rimuovi ? 0xff5a4a : 0xffffff);
     return;
   }
   if (cart()) {
@@ -599,7 +723,7 @@ tela.addEventListener('pointerup', (e) => {
     aggiornaCursore();
     return;
   }
-  const chiave = (c) => cart() ? world.key(c.x, c.y, c.z)
+  const chiave = (c) => (cart() || piatto()) ? world.key(c.x, c.y, c.z)
     : gusci() ? world.key(c.face, c.i, c.j, c.t)
     : world.key(c.face, c.i, c.j, c.k);
 
@@ -607,7 +731,7 @@ tela.addEventListener('pointerup', (e) => {
     // I prop stanno nella cella vuota sopra il terreno, cioè proprio dove
     // finirebbe un blocco nuovo: si tolgono prima loro, poi il voxel.
     const p = bersaglio && bersaglio.place;
-    if (p && !cart() && !gusci() && world.props.delete(chiave(p))) ricostruisci();
+    if (p && !cart() && !gusci() && !piatto() && world.props.delete(chiave(p))) ricostruisci();
     else {
       const c = cellaBersaglio(true);
       if (!c) return;
@@ -617,7 +741,7 @@ tela.addEventListener('pointerup', (e) => {
   } else {
     const c = cellaBersaglio(false);
     if (!c) return;
-    if (pennello.tipo === 'prop' && !cart() && !gusci()) {
+    if (pennello.tipo === 'prop' && !cart() && !gusci() && !piatto()) {
       world.props.set(chiave(c), { tipo: pennello.id, yaw: Math.random() * Math.PI * 2 });
       ricostruisci();
     } else if (gusci()) {
@@ -644,7 +768,7 @@ tela.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /** Sparge vegetazione sul verde, per giudicare a colpo d'occhio. */
 function seminaProps() {
-  if (cart() || gusci() || liscio()) { avviso('I modelli 3D arrivano dopo, qui: prima la griglia.'); return; }
+  if (cart() || gusci() || liscio() || piatto()) { avviso('I modelli 3D arrivano dopo, qui: prima la griglia.'); return; }
   const N = world.N;
   const quanti = Math.round(6 * N * N * 0.012);
   const scelte = ['albero', 'albero', 'cespuglio', 'roccia'];
@@ -696,6 +820,11 @@ function colonnaDiProva() {
     }
     world.maxCostruito = Math.max(world.maxCostruito, world.maxT);
     ricostruisci(spandiBordo(c, new Set([c.face])));
+    return;
+  }
+  if (piatto()) {
+    for (let y = c.y; y <= Math.min(world.maxK, c.y + 40); y++) world.set(c.x, y, c.z, (y - c.y) % 2 === 0 ? 8 : 10);
+    ricostruisci();
     return;
   }
   if (cart()) {
@@ -788,6 +917,27 @@ const MONDI = {
       ];
     },
   },
+  piatto: {
+    nota: 'La quarta via: il mondo è una griglia PIATTA che si richiude su se stessa (un toro, come '
+      + 'Pac-Man) — cubi perfetti, zero singolarità. La sfera è solo il modo in cui la vedi: il '
+      + 'vertex shader la piega attorno a te. Cammina con WASD: il pianeta gira sotto i piedi e non '
+      + 'finisce mai. La distorsione c\'è, ma sta all\'orizzonte, non dove costruisci.',
+    taglie: { 16: 'Luna — 64×64', 32: 'Piccolo — 128×128', 48: 'Medio — 192×192', 64: 'Grande — 256×256', 96: 'Enorme — 384×384' },
+    sezioni: ['sezCubi', 'sezVista', 'sezPiatto'],
+    comandi: '<b>WASD</b> cammina · <b>trascina</b> orbita attorno a te · <b>clic</b> piazza · <b>Shift+clic</b> scava',
+    stat: (w) => {
+      const facce = meshVoxel?.geometry.userData.count ?? 0;
+      return [
+        ['Griglia', `${w.W} × ${w.H}, toro`],
+        ['Raggio apparente', vistaPiatta.R.toFixed(1)],
+        ['Facce disegnate', `${facce.toLocaleString('it-IT')} (${(facce * 2).toLocaleString('it-IT')} △)`],
+        ['Distorsione dei cubi', '0 — perfetti, per costruzione'],
+        ['Singolarità', '0 — il toro ha χ = 0'],
+        ['Posizione', `${vistaPiatta.cx.toFixed(1)}, ${vistaPiatta.cz.toFixed(1)}`],
+        ['Tetto costruzione', `${w.maxK} strati`],
+      ];
+    },
+  },
   sfera: {
     nota: 'Il primo prototipo: cubed sphere a risoluzione fissa. La griglia segue la gravità, ma le '
       + 'celle si allargano salendo senza limite e restano gli otto vertici a 120°. Tenuto per '
@@ -824,17 +974,18 @@ function aggiornaPannello(tGen) {
 /** Accende solo le sezioni del mondo attivo, e ne aggiorna testi ed etichette. */
 function componiPannello() {
   const m = MONDI[tipoMondo];
-  for (const id of ['sezCubi', 'sezProps', 'sezPennello', 'sezVista', 'sezMappa']) {
+  for (const id of ['sezCubi', 'sezProps', 'sezPennello', 'sezVista', 'sezMappa', 'sezPiatto']) {
     $(id).style.display = m.sezioni.includes(id) ? '' : 'none';
   }
   $('notaTipo').textContent = m.nota;
   $('aiutoComandi').innerHTML = m.comandi;
   for (const o of $('taglia').options) o.textContent = m.taglie[+o.value];
   // le viste della distorsione parlano del cubed sphere: nel cartesiano restano solo AO e stacco
-  $('vista').parentElement.querySelector('label[for=vista]').style.display = cart() ? 'none' : '';
-  $('vista').style.display = cart() ? 'none' : '';
-  $('spigoli').parentElement.style.display = cart() ? 'none' : '';
-  if (cart()) { $('vista').value = '0'; vista = 0; $('legenda').style.display = 'none'; }
+  const senzaViste = cart() || piatto();
+  $('vista').parentElement.querySelector('label[for=vista]').style.display = senzaViste ? 'none' : '';
+  $('vista').style.display = senzaViste ? 'none' : '';
+  $('spigoli').parentElement.style.display = senzaViste ? 'none' : '';
+  if (senzaViste) { $('vista').value = '0'; vista = 0; $('legenda').style.display = 'none'; }
 }
 
 function costruisciUI() {
@@ -859,14 +1010,14 @@ function costruisciUI() {
   $('tipo').addEventListener('change', (e) => {
     tipoMondo = e.target.value;
     modo = liscio() ? 'rimuovi' : 'costruisci';
-    sincronizzaModo();
     componiPannello();
     ricarica();
+    sincronizzaModo();
   });
 
   $('vista').addEventListener('change', (e) => {
     vista = +e.target.value;
-    matVoxel.userData.uniforms.uVista.value = vista;
+    if (matVoxel.userData.uniforms.uVista) matVoxel.userData.uniforms.uVista.value = vista;
     $('legenda').style.display = e.target.value === '0' ? 'none' : 'block';
     $('legendaTxt').textContent = {
       1: 'verde = quadrata · rosso = rettangolare 1.45:1 o peggio',
@@ -875,6 +1026,18 @@ function costruisciUI() {
       3: 'verde = la guardi in faccia · rosso = di striscio. Se le zone che ti sembrano storte '
         + 'coincidono con queste, è prospettiva, non la griglia.',
     }[e.target.value] || '';
+  });
+
+  // mondo piatto: piega e raggio apparente
+  $('piegaPiatto').addEventListener('input', (e) => {
+    vistaPiatta.piega = +e.target.value;
+    $('vPiegaPiatto').textContent = vistaPiatta.piega.toFixed(2);
+    aggiornaUniformPiatto();
+  });
+  $('raggioPiatto').addEventListener('input', (e) => {
+    vistaPiatta.R = world.R * (+e.target.value);
+    $('vRaggioPiatto').textContent = '×' + (+e.target.value).toFixed(2);
+    aggiornaUniformPiatto(); aggiornaPannello();
   });
 
   // pennello della mesh dinamica: cursore + modalità
@@ -950,6 +1113,43 @@ function costruisciUI() {
   });
 }
 
+function aggiornaUniformPiatto() {
+  if (!piatto()) return;
+  const u = matVoxel.userData.uniforms;
+  u.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
+  u.uRaggio.value = vistaPiatta.R; u.uPiega.value = vistaPiatta.piega;
+  if (matCursPiatto) {
+    matCursPiatto.uniforms.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
+    matCursPiatto.uniforms.uRaggio.value = vistaPiatta.R; matCursPiatto.uniforms.uPiega.value = vistaPiatta.piega;
+  }
+}
+
+// WASD: il centro di vista cammina nel mondo piatto. Il pianeta «gira
+// sotto i piedi»: la camera resta dov'è, è il mondo a scorrere — ed è
+// esattamente il motivo per cui questa via non ha singolarità: non c'è mai
+// un «bordo» da raggiungere, il toro non finisce.
+const tasti = new Set();
+addEventListener('keydown', (e) => { if (['w','a','s','d','W','A','S','D'].includes(e.key)) { tasti.add(e.key.toLowerCase()); e.preventDefault(); } });
+addEventListener('keyup', (e) => tasti.delete(e.key.toLowerCase()));
+let tPrec = performance.now();
+function cammina() {
+  const ora = performance.now(), dt = Math.min(0.05, (ora - tPrec) / 1000); tPrec = ora;
+  if (!piatto() || !tasti.size) return;
+  // avanti = direzione della camera proiettata sul piano, in coordinate piatte
+  const av = new THREE.Vector3(); camera.getWorldDirection(av); av.y = 0; av.normalize();
+  const dx = new THREE.Vector3(-av.z, 0, av.x);
+  let mx = 0, mz = 0;
+  if (tasti.has('w')) { mx += av.x; mz += av.z; }
+  if (tasti.has('s')) { mx -= av.x; mz -= av.z; }
+  if (tasti.has('d')) { mx += dx.x; mz += dx.z; }
+  if (tasti.has('a')) { mx -= dx.x; mz -= dx.z; }
+  const v = 14 * dt;
+  vistaPiatta.cx = world.wx(vistaPiatta.cx + mx * v);
+  vistaPiatta.cz = world.wz(vistaPiatta.cz + mz * v);
+  aggiornaUniformPiatto();
+  aggiornaPannello();
+}
+
 function sincronizzaModo() {
   $('modoCostruisci').classList.toggle('attivo', modo === 'costruisci');
   $('modoRimuovi').classList.toggle('attivo', modo === 'rimuovi');
@@ -971,6 +1171,7 @@ addEventListener('resize', ridimensiona);
 let ultimo = performance.now(), acc = 0, frame = 0;
 function loop() {
   requestAnimationFrame(loop);
+  cammina();
   controls.update();
   renderer.render(scene, camera);
   const ora = performance.now();

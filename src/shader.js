@@ -335,3 +335,106 @@ export function geometriaBordiCubo() {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   return g;
 }
+
+// ------------------------------------------------------------ mondo piatto
+//
+// LA PIEGATURA È PER CAMERA. Il mondo è piatto (x, y, z) con wrap; ogni
+// vertice viene prima riportato nella COPIA più vicina al centro di vista
+// (così il toro sembra infinito senza cuciture), poi arrotolato attorno a
+// quel centro: la distanza orizzontale d dal centro diventa un angolo
+// d/R sulla sfera di raggio R, e la quota y diventa raggio R+y.
+//
+//   locale  = (x−cx, z−cz)  con wrap in [−W/2, W/2]
+//   d       = |locale|,  θ = d / R
+//   sfera   = up·(R+y)·cos θ + dir·(R+y)·sin θ     (dir = locale/d)
+//
+// È una mappa azimutale-equidistante attorno al giocatore: esatta sulle
+// distanze radiali, storta in quelle tangenziali lontano (l'orizzonte si
+// stringe). Ma questo è il punto: la distorsione è graficamente LONTANO da
+// dove si costruisce, e la logica non la vede mai.
+const PIEGA = /* glsl */`
+  uniform vec3  uCentro;     // (cx, 0, cz): il centro di vista nel mondo piatto
+  uniform float uRaggio;     // R della sfera apparente
+  uniform vec2  uPeriodo;    // (W, H) del toro
+  uniform float uPiega;      // 0 = piatto, 1 = sfera; per vedere la differenza
+
+  vec3 gvxPiega(vec3 p) {
+    vec2 loc = p.xz - uCentro.xz;
+    // copia più vicina: wrap in [-W/2, W/2]
+    loc -= uPeriodo * floor(loc / uPeriodo + 0.5);
+    float d = length(loc);
+    vec3 piatto = vec3(loc.x, p.y, loc.y);
+    if (d < 1e-5) return mix(piatto, vec3(0.0, p.y, 0.0), uPiega);
+    vec2 dir = loc / d;
+    // Oltre l'antipode (θ > π) la mappa non è più iniettiva: sono gli
+    // ANGOLI del quadrato W×H, che un cerchio di raggio W/2 non copre. Si
+    // saturano a θ = π: finiscono nel punto antipodale, il «polo che ti
+    // segue». È il prezzo di questa via, e sta sempre dalla parte opposta.
+    float th = min(d / uRaggio, 3.14159265);
+    float r = uRaggio + p.y;
+    vec3 sfera = vec3(dir.x * r * sin(th), r * cos(th) - uRaggio, dir.y * r * sin(th));
+    return mix(piatto, sfera, uPiega);
+  }
+`;
+
+/** Materiale dei voxel del mondo piatto: cubi perfetti, piegati solo a schermo. */
+export function creaMaterialePiatto() {
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const uniforms = {
+    uGap: { value: 0 }, uAO: { value: 1 },
+    uCentro: { value: new THREE.Vector3() }, uRaggio: { value: 40 },
+    uPeriodo: { value: new THREE.Vector2(256, 256) }, uPiega: { value: 1 },
+  };
+  mat.userData.uniforms = uniforms;
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec3  aPos;
+        attribute float aDir;
+        attribute vec3  aColor;
+        attribute vec4  aOcc;
+        uniform float uGap;
+        uniform float uAO;
+        varying vec3 vGvxCol;
+        ${QUAD}
+        ${PIEGA}`)
+      .replace('#include <beginnormal_vertex>', /* glsl */`
+        vec3 gvxL, gvxNl; gvxQuad(aDir, position.xy, gvxL, gvxNl);
+        gvxL *= 1.0 - uGap;
+        // la normale piegata: differenza finita lungo la normale piatta
+        vec3 gvxP0 = aPos + 0.5 + gvxL;
+        vec3 objectNormal = normalize(gvxPiega(gvxP0 + gvxNl * 0.05) - gvxPiega(gvxP0));
+      `)
+      .replace('#include <begin_vertex>', /* glsl */`
+        vec3 transformed = gvxPiega(aPos + 0.5 + gvxL);
+        float occ = position.x < 0.0
+          ? (position.y < 0.0 ? aOcc.x : aOcc.w)
+          : (position.y < 0.0 ? aOcc.y : aOcc.z);
+        vGvxCol = aColor * mix(1.0, occ, uAO);
+      `);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGvxCol;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vGvxCol;');
+  };
+  return mat;
+}
+
+/** Cursore del mondo piatto: le 12 linee del cubo, piegate come i voxel. */
+export function creaMaterialeCursorePiatto() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uCella: { value: new THREE.Vector3() }, uColore: { value: new THREE.Color(0xffffff) },
+      uCentro: { value: new THREE.Vector3() }, uRaggio: { value: 40 },
+      uPeriodo: { value: new THREE.Vector2(256, 256) }, uPiega: { value: 1 },
+    },
+    vertexShader: /* glsl */`
+      uniform vec3 uCella;
+      ${PIEGA}
+      void main() {
+        vec3 p = uCella + 0.5 + position * 1.04;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(gvxPiega(p), 1.0);
+      }`,
+    fragmentShader: /* glsl */`uniform vec3 uColore; void main() { gl_FragColor = vec4(uColore, 1.0); }`,
+  });
+}

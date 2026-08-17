@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GalaxyVoxel — sandbox di cubi su pianeti sferici</title>
 <meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, alla Super Mario Galaxy.">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%235aa84f'/><rect x='13' y='1' width='6' height='6' fill='%23d6503c'/></svg>">
 </head>
 <body>
@@ -25,6 +25,7 @@
       <label class="etichetta" for="tipo">Mondo</label>
       <select id="tipo">
         <option value="gusci" selected>Gusci — cubi, la griglia raddoppia col raggio</option>
+        <option value="piatto">Mondo piatto, vista curva — toro visto come sfera</option>
         <option value="liscio">Mesh dinamica — niente griglia, pennello</option>
         <option value="cartesiano">Reticolo cartesiano — cubi perfetti, gravità storta</option>
         <option value="sfera">Cubed sphere a N fisso — il primo prototipo</option>
@@ -87,6 +88,14 @@
       <input type="range" id="gap" min="0" max="0.14" step="0.01" value="0">
     </section>
 
+    <section id="sezPiatto">
+      <label class="etichetta" for="piegaPiatto">Piegatura <span class="val" id="vPiegaPiatto">1.00</span></label>
+      <input type="range" id="piegaPiatto" min="0" max="1" step="0.01" value="1">
+      <label class="etichetta" for="raggioPiatto" style="margin-top:9px">Raggio apparente <span class="val" id="vRaggioPiatto">×1.00</span></label>
+      <input type="range" id="raggioPiatto" min="0.4" max="2.5" step="0.05" value="1">
+      <p class="nota">A piegatura 0 vedi il mondo com'è davvero: piatto e infinito. Il raggio apparente non tocca la griglia: cambia solo quanto curvo <i>sembra</i>. Sotto ×1 l'orizzonte si stringe e la cucitura del toro diventa visibile — è il prezzo di questa via, ed è solo grafico.</p>
+    </section>
+
     <section id="sezMappa">
       <label class="etichetta" for="mappa">Mappatura cubo → sfera</label>
       <select id="mappa"></select>
@@ -113,6 +122,6 @@
   }
 }
 </script>
-<script type="module" src="src/main.js?v=14"></script>
+<script type="module" src="src/main.js?v=15"></script>
 </body>
 </html>
