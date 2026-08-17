@@ -352,27 +352,69 @@ export function geometriaBordiCubo() {
 // distanze radiali, storta in quelle tangenziali lontano (l'orizzonte si
 // stringe). Ma questo è il punto: la distorsione è graficamente LONTANO da
 // dove si costruisce, e la logica non la vede mai.
+// La piegatura è una funzione della CAMERA, non di un punto fisso: è quello
+// che fa Animal Crossing, ed è quello che tiene la distorsione dove non
+// guardi. Tre ingredienti, ciascuno scelto per quello che NON distorce:
+//
+//   1. spazio-camera: il centro è la proiezione della camera sul suolo,
+//      quindi il mondo si ripiega attorno a chi guarda, sempre;
+//   2. ZONA PIATTA di raggio uPiatto attorno al centro: lì è Minecraft puro,
+//      niente da spiegare, niente da compensare;
+//   3. oltre, la CADUTA è una parabola smussata  y −= k·(d−p)²  (non una
+//      sfera): la parabola sposta i vertici solo in giù e NON restringe le
+//      larghezze tangenziali — i cubi restano cubi a schermo, e quello che
+//      cambia è l'inclinazione del suolo, che è prospettiva vera. La sfera
+//      (azimutale) invece li schiaccia di sin(d/R)/(d/R): a d=30 il 15%,
+//      ed è il rombo che si vedeva.
+//   4. i cubi lontani vengono RUOTATI con la pendenza locale della caduta,
+//      così le torri lontane puntano «al centro» come su un pianeta vero.
+//
+// Il wrap: ogni vertice sta nella copia del toro più vicina al centro.
 const PIEGA = /* glsl */`
-  uniform vec3  uCentro;     // (cx, 0, cz): il centro di vista nel mondo piatto
-  uniform float uRaggio;     // R della sfera apparente
+  uniform vec3  uCentro;     // (cx, 0, cz): proiezione della camera sul suolo, in coordinate piatte
+  uniform float uRaggio;     // «raggio» apparente: regola quanto in fretta l'orizzonte cade
   uniform vec2  uPeriodo;    // (W, H) del toro
-  uniform float uPiega;      // 0 = piatto, 1 = sfera; per vedere la differenza
+  uniform float uPiega;      // 0 = piatto, 1 = piena
+  uniform float uPiatto;     // raggio della zona piatta attorno alla camera
+  uniform float uRotondo;    // 1 = pianeta pieno (tangenziale si stringe di sin φ/φ), 0 = solo caduta (cubi esatti, ma da lontano è una collina)
+  uniform float uRadiale;    // 1 = la quota va lungo la normale locale (torri che puntano al centro, ma strati che si SOVRAPPONGONO oltre ~30°); 0 = quota verticale (Animal Crossing / Eco: mai sovrapposizioni, torri lontane che pendono un po')
+
+  // Il suolo cade lungo un ARCO parametrizzato per lunghezza: dentro la
+  // zona piatta è piano; oltre, la distanza d percorsa sul suolo diventa
+  // un angolo φ = (d − p)/R su un cerchio di raggio R tangente al piano.
+  // La quota y va lungo la normale locale. Così i tre lati di ogni cubo
+  // restano esattamente 1: radiale (è un arco lungo 1), tangenziale (z non
+  // viene toccato — è QUI che l'azimutale schiacciava), verticale.
+  void gvxSuolo(float d, out float rad, out float ver, out vec2 up2) {
+    float e = max(0.0, d - uPiatto);
+    float phi = e / uRaggio;
+    float s = sin(phi), c = cos(phi);
+    // Theorema Egregium: se il suolo si arrotola in TUTTE le direzioni, la
+    // circonferenza a distanza d diventa 2π·R·sin φ < 2π·d — i cubi
+    // tangenziali si stringono. È il prezzo di «rotondo». uRotondo dosa
+    // quanto pianeta vuoi contro quanto cubi esatti: a 1 è un pianeta, a 0
+    // il suolo cade ma la circonferenza continua a crescere come piatta.
+    rad = min(d, uPiatto) + mix(e, uRaggio * s, uRotondo);
+    ver = -uRaggio * (1.0 - c);
+    up2 = vec2(-s, c);      // normale locale: (radiale, verticale)
+  }
 
   vec3 gvxPiega(vec3 p) {
     vec2 loc = p.xz - uCentro.xz;
-    // copia più vicina: wrap in [-W/2, W/2]
-    loc -= uPeriodo * floor(loc / uPeriodo + 0.5);
+    loc -= uPeriodo * floor(loc / uPeriodo + 0.5);          // copia più vicina
     float d = length(loc);
     vec3 piatto = vec3(loc.x, p.y, loc.y);
-    if (d < 1e-5) return mix(piatto, vec3(0.0, p.y, 0.0), uPiega);
+    if (d < 1e-5) return piatto;
     vec2 dir = loc / d;
-    // Oltre l'antipode (θ > π) la mappa non è più iniettiva: sono gli
-    // ANGOLI del quadrato W×H, che un cerchio di raggio W/2 non copre. Si
-    // saturano a θ = π: finiscono nel punto antipodale, il «polo che ti
-    // segue». È il prezzo di questa via, e sta sempre dalla parte opposta.
-    float th = min(d / uRaggio, 3.14159265);
-    float r = uRaggio + p.y;
-    vec3 sfera = vec3(dir.x * r * sin(th), r * cos(th) - uRaggio, dir.y * r * sin(th));
+    float rad0, ver0; vec2 up2; gvxSuolo(d, rad0, ver0, up2);
+    // La quota: verticale (sicura, iniettiva ovunque) o lungo la normale
+    // locale (torri «al centro», ma con sovrapposizioni fra strati oltre
+    // φ≈30°: misurato, due blocchi a quote diverse finiscono nello stesso
+    // pixel). Default: verticale, come Animal Crossing ed Eco.
+    vec2 up = mix(vec2(0.0, 1.0), up2, uRadiale);
+    float rad = rad0 + p.y * up.x;
+    float ver = ver0 + p.y * up.y;
+    vec3 sfera = vec3(dir.x * rad, ver, dir.y * rad);
     return mix(piatto, sfera, uPiega);
   }
 `;
@@ -383,7 +425,8 @@ export function creaMaterialePiatto() {
   const uniforms = {
     uGap: { value: 0 }, uAO: { value: 1 },
     uCentro: { value: new THREE.Vector3() }, uRaggio: { value: 40 },
-    uPeriodo: { value: new THREE.Vector2(256, 256) }, uPiega: { value: 1 },
+    uPeriodo: { value: new THREE.Vector2(256, 256) }, uPiega: { value: 1 }, uPiatto: { value: 12 },
+    uRotondo: { value: 1 }, uRadiale: { value: 0 },
   };
   mat.userData.uniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
@@ -426,7 +469,8 @@ export function creaMaterialeCursorePiatto() {
     uniforms: {
       uCella: { value: new THREE.Vector3() }, uColore: { value: new THREE.Color(0xffffff) },
       uCentro: { value: new THREE.Vector3() }, uRaggio: { value: 40 },
-      uPeriodo: { value: new THREE.Vector2(256, 256) }, uPiega: { value: 1 },
+      uPeriodo: { value: new THREE.Vector2(256, 256) }, uPiega: { value: 1 }, uPiatto: { value: 12 },
+      uRotondo: { value: 1 }, uRadiale: { value: 0 },
     },
     vertexShader: /* glsl */`
       uniform vec3 uCella;

@@ -154,33 +154,48 @@ La quarta via, e la più radicale: **non è la griglia a distorcersi, ma il modo
 Il mondo è una griglia piatta W×H che si richiude su se stessa (un toro, come Pac-Man): cubi
 perfetti, **zero singolarità** — perché il toro ha caratteristica di Eulero 0, e su di lui una
 griglia di quadrilateri esiste *perfetta*. Tutta la logica (vicinato, scavo, costruzione,
-collisioni, puntamento) vive nello spazio piatto con modulo. La sfera nasce nel vertex shader:
-ogni vertice viene riportato nella copia del toro più vicina al giocatore e arrotolato attorno a
-lui — la distanza orizzontale `d` diventa un angolo `d/R`, la quota `y` un raggio `R+y`. È una
-mappa **azimutale-equidistante centrata sul giocatore**. WASD cammina: il pianeta gira sotto i
-piedi e non finisce mai.
+collisioni, puntamento) vive nello spazio piatto con modulo. La curvatura esiste **solo nella
+vista**, come in Animal Crossing, ed è una funzione della **camera** — non di un punto fisso.
 
-Cosa è **esatto**, misurato da `test/piatto.test.mjs`: i cubi (una casa 9×9 con tetto non ha un
-solo gap: sono cubi veri), il wrap (rumore periodico campionato su un toro in R⁴: cucitura
-invisibile), il puntamento (inversa analitica della mappa, errore 10⁻¹²).
+È un **mix di tre cose**, ciascuna scelta per quello che *non* distorce, e ognuna con uno slider:
 
-Cosa **costa**, e dove — perché la distorsione non sparisce, si sposta:
+1. **zona piatta** attorno alla camera (default 12 celle): lì è Minecraft puro, niente da spiegare;
+2. oltre, il suolo cade lungo un **arco parametrizzato per lunghezza vera** (`φ = (d−p)/R`,
+   `rad = p + R·sin φ`, `ver = −R(1−cos φ)`): il lato radiale e quello verticale di ogni cubo
+   restano **esattamente 1**; il tangenziale si stringe di `sin φ/φ` — 3% all'orizzonte, ed è il
+   *minimo possibile per un mondo rotondo* (Theorema Egregium: o si stringe qualcosa o non è
+   rotondo). Lo slider **Rotondità** dosa esattamente questo compromesso: a 0 i cubi non si
+   stringono mai, ma da lontano è una collina, non una sfera;
+3. la **quota resta verticale** (default) — così la mappa è **iniettiva ovunque** e l'inversa è
+   esatta (10⁻¹³ su tutto il dominio). L'opzione «torri che puntano al centro» inclina la quota con
+   il suolo: è più pianeta, ma **misurato**, oltre φ≈30° due blocchi a quote diverse finiscono nello
+   stesso pixel — (d=29.4, y=3.75) e (d=35.7, y=10.0) hanno la stessa immagine a un centesimo. Per
+   questo Animal Crossing ed Eco tengono la quota verticale, e così il default.
 
-| distanza dal giocatore | distorsione della cella | dove |
-|---|---|---|
-| 2 | 0.1% | a due passi |
-| 8 | 1.1% | un edificio |
-| 16 | 4.5% | un isolato |
-| 30 | 15% | l'orizzonte |
-| 48 | 36% | oltre l'orizzonte |
-| 96 | 100% | l'antipode: **un** punto singolare |
+Ogni vertice viene riportato nella copia del toro più vicina alla camera (il wrap è nello shader),
+e WASD muove il *personaggio* mentre la camera gli orbita attorno da dentro la scena — mai da
+fuori: questa via non ha un «fuori».
 
-Entro `~0.55·R` dal giocatore la distorsione è sotto il 5% — un villaggio intero perfetto — e
-soprattutto **segue il giocatore**: non c'è un posto storto sul mondo, ce n'è uno storto rispetto a
-chi guarda, sempre dalla parte opposta. La sfera si chiude all'antipode; gli angoli del quadrato
-W×H (21% del toro, che un cerchio di raggio W/2 non copre) vengono saturati lì. Da dentro zero, da
-fuori un polo mobile. Gli slider *Piegatura* (0 = il mondo com'è davvero) e *Raggio apparente*
-servono a vederlo.
+**Cosa è esatto**, misurato da `test/piatto.test.mjs`: cubi (una casa 9×9 con tetto non ha un
+solo gap), wrap (rumore periodico su un toro in R⁴: cucitura invisibile), puntamento (inversa
+esatta con quota verticale; e comunque il puntamento marcia lungo il raggio e prende il primo
+solido, che è ben definito anche dove la mappa non lo sarebbe).
+
+| distanza dalla camera | lato radiale | lato tangenziale | inclinazione del suolo |
+|---|---|---|---|
+| 4 (zona piatta) | 1.000 | 1.000 | 0° |
+| 16 | 1.000 | 0.999 | 7° |
+| 24 | 1.000 | 0.987 | 22° |
+| 30 (l'orizzonte) | 1.000 | 0.966 | 34° |
+
+Cioè: i cubi non si schiacciano; quello che cambia è l'inclinazione del suolo, che è **prospettiva**
+— la stessa che si vedrebbe su un pianeta vero.
+
+**La v15 aveva sbagliato entrambe le cose** — piegatura sferica attorno a un punto fisso (che
+schiacciava i cubi lontani del 15% e li faceva rombi) e camera che orbitava *da fuori* attorno a
+quel punto (così tutta la parte lontana e storta era davanti agli occhi). L'utente l'ha visto
+subito. La v16 è la correzione: camera dentro, arco per lunghezza, quota verticale, e i due
+compromessi residui (rotondità, torri radiali) resi espliciti come slider invece che nascosti.
 
 **Le quattro domande dure, con le risposte trovate** (fonti lette, tre progetti che hanno fatto
 la stessa cosa in modo indipendente):
@@ -189,31 +204,29 @@ la stessa cosa in modo indipendente):
   (fork di Minetest del 2016: `collision.cpp` con wrap delle coordinate), in Curved World («zero
   impatto su fisica, collider, AI, pathfinding»). La piegatura esiste solo dentro il vertex shader.
 - **Multiplayer con camere diverse** — regge, per costruzione: lo stato condiviso è il toro piatto
-  (server autorevole), ogni client piega *tutto* attorno al proprio centro, compresi gli altri
+  (server autorevole), ogni client piega *tutto* attorno alla propria camera, compresi gli altri
   giocatori. Lo shader vero di Eco lo dimostra: nel modkit ufficiale c'è `Curved/Avatar`, gli
   avatar altrui passano dallo stesso `curve()` del terreno; le posizioni di rete sono piatte e
-  uguali per tutti. Ogni giocatore vede una sfera diversa, centrata su di sé, ma A vede B dove B è
-  davvero. Nessuna fonte riporta un problema di coerenza; quelli riportati sono altri: culling della
-  CPU che scarta mesh prima della piegatura, ombre da includere nel passaggio, luci e particelle
-  fuori dal vertex shader da spostare a mano (`AdjustTransformToCurve.cs` in Eco), raycast del
-  mouse da «spiegare» (fatto: `spiegaPunto`).
+  uguali per tutti. Ogni giocatore vede una curvatura diversa, ma A vede B dove B è davvero. I
+  problemi riportati sono altri e gestibili: culling della CPU prima della piegatura, ombre da
+  includere nel passaggio, luci e particelle fuori dal vertex shader da spostare a mano
+  (`AdjustTransformToCurve.cs` in Eco), raycast del mouse da «spiegare» (fatto).
 - **Forme non sferiche** — si cambia la *funzione di piega* (cilindro, «little planet», spirale:
-  Curved World ne ha undici), non l'oggetto: nel modello piegato una ciambella non è un oggetto
+  Curved World ne ha undici), non l'oggetto: nel modello piegato una ciambella non è un corpo
   fisico, è un altro shader. Chi vuole cubi e ciambelle *veri* (Mario Galaxy) usa mesh reali con
   la gravità per campo.
 - **Pianeti multipli e vista dall'orbita** — è **il limite vero di questa via**, e nessuna fonte lo
   aggira: «one cannot go to space and observe the planet as a whole» (voxel.wiki); Eco non ha
-  spazio né secondo pianeta; spheretest disegna solo fino a 90° dal giocatore («the planet edges
-  are very glitchy»); lo snippet gamedev.net: «breaks down if you want two spherical planets next
-  to one another». Non esiste *una* sfera globale — quindi non c'è un fuori da cui guardarne due.
+  spazio né secondo pianeta; spheretest disegna solo fino a 90° dal giocatore. Non esiste *una*
+  sfera globale — quindi non c'è un fuori da cui guardarne due. È un mondo da **abitare**, non da
+  osservare.
 
 **Convergenza indipendente**, letta nel codice: lo shader di Eco (`CurvedHelper.cginc`:
-`angle = d/radius; sincos; y diventa raggio`, con `inverseCurve` per tornare alle coordinate
-piatte) e quello di spheretest (`angle = d/rp`, «9 possible minimal distances to the same
-mapblock» per il wrap) sono la stessa formula di `PIEGA` in `src/shader.js` — scritta prima di
-leggerli. La matematica lo impone: Theorema Egregium, il piano non si piega sulla sfera senza
-strappare, quindi *qualunque* piegatura è una proiezione con la distorsione da qualche parte, e
-l'azimutale-equidistante è quella che la mette più lontano da chi guarda.
+`angle = d/radius; sincos; y diventa raggio`, con `inverseCurve` per il fragment) e quello di
+spheretest («9 possible minimal distances to the same mapblock» per il wrap) sono la stessa
+famiglia di `PIEGA`. La matematica lo impone: Theorema Egregium, il piano non si piega sulla sfera
+senza strappare, quindi *qualunque* piegatura è una proiezione con la distorsione da qualche parte
+— e questa la mette dove non guardi.
 
 ## La mesh dinamica (`src/liscio.js`)
 

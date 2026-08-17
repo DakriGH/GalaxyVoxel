@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GalaxyVoxel — sandbox di cubi su pianeti sferici</title>
 <meta name="description" content="Proof of concept: costruire con voxel sulla superficie di un pianeta, alla Super Mario Galaxy.">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='%235aa84f'/><rect x='13' y='1' width='6' height='6' fill='%23d6503c'/></svg>">
 </head>
 <body>
@@ -91,9 +91,14 @@
     <section id="sezPiatto">
       <label class="etichetta" for="piegaPiatto">Piegatura <span class="val" id="vPiegaPiatto">1.00</span></label>
       <input type="range" id="piegaPiatto" min="0" max="1" step="0.01" value="1">
+      <label class="etichetta" for="zonaPiatta" style="margin-top:9px">Zona piatta <span class="val" id="vZonaPiatta">12</span> celle</label>
+      <input type="range" id="zonaPiatta" min="0" max="40" step="1" value="12">
+      <label class="check"><input type="checkbox" id="torriRadiali"> Torri che puntano al centro</label>
+      <label class="etichetta" for="rotondo" style="margin-top:9px">Rotondità <span class="val" id="vRotondo">1.00</span></label>
+      <input type="range" id="rotondo" min="0" max="1" step="0.05" value="1">
       <label class="etichetta" for="raggioPiatto" style="margin-top:9px">Raggio apparente <span class="val" id="vRaggioPiatto">×1.00</span></label>
       <input type="range" id="raggioPiatto" min="0.4" max="2.5" step="0.05" value="1">
-      <p class="nota">A piegatura 0 vedi il mondo com'è davvero: piatto e infinito. Il raggio apparente non tocca la griglia: cambia solo quanto curvo <i>sembra</i>. Sotto ×1 l'orizzonte si stringe e la cucitura del toro diventa visibile — è il prezzo di questa via, ed è solo grafico.</p>
+      <p class="nota">Piegatura 0 = il mondo com'è davvero. <b>Zona piatta</b>: attorno alla camera è Minecraft puro. Oltre, il suolo cade lungo un arco misurato in lunghezza vera: i cubi tengono i lati radiale e verticale esatti. <b>Rotondità</b> è il compromesso che non si scavalca (Theorema Egregium): a 1 il mondo è un pianeta e i cubi lontani si stringono di lato del 3% all'orizzonte; a 0 non si stringono mai, ma da lontano è una collina. <b>Torri che puntano al centro</b> inclina la quota con il suolo (bello, ma oltre ~30° strati diversi si sovrappongono a schermo — misurato); spento, la quota resta verticale come in Animal Crossing ed Eco: mai sovrapposizioni. Nulla di tutto questo tocca la griglia.</p>
     </section>
 
     <section id="sezMappa">
@@ -122,6 +127,6 @@
   }
 }
 </script>
-<script type="module" src="src/main.js?v=15"></script>
+<script type="module" src="src/main.js?v=16"></script>
 </body>
 </html>

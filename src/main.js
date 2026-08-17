@@ -18,7 +18,7 @@ import {
   creaMaterialePiatto, creaMaterialeCursorePiatto,
 } from './shader.js';
 
-export const VERSIONE = 'v15 · 17-08-2026';
+export const VERSIONE = 'v16 · 17-08-2026';
 
 const TAGLIE = [
   { nome: 'Luna', N: 16 },
@@ -95,7 +95,11 @@ const gusci = () => tipoMondo === 'gusci';
 const liscio = () => tipoMondo === 'liscio';
 const piatto = () => tipoMondo === 'piatto';
 // centro di vista nel mondo piatto (in coordinate piatte) e uniform condivisi
-const vistaPiatta = { cx: 0, cz: 0, R: 40, piega: 1 };
+const vistaPiatta = { cx: 0, cz: 0, R: 40, piega: 1, piatto: 12, rotondo: 1, radiale: 0 };
+// Il giocatore vive nel mondo piatto: (gx, gz). La camera gli orbita
+// attorno; il centro di piega è la proiezione della CAMERA sul suolo — così
+// la distorsione sta sempre dietro/lontano rispetto a dove guardi.
+const giocatore = { x: 0, z: 0 };
 let matCursPiatto = null;
 let meshLiscio = null, matLiscio = null, pennelloR = 2.5;
 
@@ -149,12 +153,13 @@ function caricaPianeta(N, seed, nomeMappa) {
   if (matVoxel.userData.uniforms.uVista) matVoxel.userData.uniforms.uVista.value = vista;
 
   if (piatto()) {
-    // il «raggio» apparente: la circonferenza del toro fa un giro completo
     vistaPiatta.R = world.R;
-    vistaPiatta.cx = world.W / 2; vistaPiatta.cz = world.H / 2;
+    giocatore.x = world.W / 2; giocatore.z = world.H / 2;
+    vistaPiatta.cx = giocatore.x; vistaPiatta.cz = giocatore.z;
     const u = matVoxel.userData.uniforms;
     u.uRaggio.value = vistaPiatta.R; u.uPeriodo.value.set(world.W, world.H);
     u.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz); u.uPiega.value = vistaPiatta.piega;
+    u.uPiatto.value = vistaPiatta.piatto; u.uRotondo.value = vistaPiatta.rotondo; u.uRadiale.value = vistaPiatta.radiale;
   }
   if (liscio()) {
     meshVoxel = null;
@@ -218,7 +223,9 @@ function caricaPianeta(N, seed, nomeMappa) {
         gl_FragColor = vec4(vec3(0.30,0.52,0.95) * f * 0.9, f * 0.75); }`,
     }),
   );
-  if (piatto()) alone.position.set(0, -vistaPiatta.R, 0);
+  // nel mondo piatto l'alone sferico non ha senso (la sfera è per-camera): via
+  if (piatto()) alone.visible = false;
+  else alone.position.set(0, 0, 0);
   scene.add(alone);
 
   if (spigoli) { scene.remove(spigoli); spigoli.geometry.dispose(); spigoli.material.dispose(); }
@@ -233,6 +240,9 @@ function caricaPianeta(N, seed, nomeMappa) {
     matCursPiatto.uniforms.uPeriodo.value.set(world.W, world.H);
     matCursPiatto.uniforms.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
     matCursPiatto.uniforms.uPiega.value = vistaPiatta.piega;
+    matCursPiatto.uniforms.uPiatto.value = vistaPiatta.piatto;
+    matCursPiatto.uniforms.uRotondo.value = vistaPiatta.rotondo;
+    matCursPiatto.uniforms.uRadiale.value = vistaPiatta.radiale;
     cursoreCart = new THREE.LineSegments(geometriaBordiCubo(), matCursPiatto);
     cursoreCart.frustumCulled = false; cursoreCart.visible = false;
     scene.add(cursoreCart);
@@ -244,14 +254,17 @@ function caricaPianeta(N, seed, nomeMappa) {
   scene.add(cursore);
 
   if (piatto()) {
-    // il centro di vista è sempre all'origine dopo la piegatura: la
-    // camera orbita attorno al «giocatore», non attorno al pianeta
-    camera.position.set(0, 26, 34);
-    controls.minDistance = 4;
-    controls.maxDistance = world.R * 4;
-    controls.target.set(0, 4, 0);
+    // camera DENTRO la scena, dietro e sopra il giocatore, alla Animal
+    // Crossing: orbita libera attorno a lui, ma mai da fuori il mondo
+    const hs = world.h[world.wx(Math.floor(giocatore.x)) * world.H + world.wz(Math.floor(giocatore.z))];
+    camera.position.set(0, hs + 9, 16);
+    controls.minDistance = 3;
+    controls.maxDistance = 60;
+    controls.maxPolarAngle = Math.PI * 0.49;    // mai sotto il suolo
+    controls.target.set(0, hs + 2, 0);
     controls.enablePan = false;
   } else {
+    controls.maxPolarAngle = Math.PI;
     const d = world.R * 2.6;
     camera.position.set(d * 0.55, d * 0.5, d * 0.65);
     controls.minDistance = world.R + Math.min(world.maxK, 12) + 3;
@@ -456,17 +469,24 @@ function puntaGusci(clientX, clientY) {
 }
 
 /** La piegatura, in JS: identica al GLSL, per il puntamento e il cursore. */
+/** Il suolo caduto a distanza d: (raggio orizzontale, quota, normale locale). */
+function suolo(d) {
+  const e = Math.max(0, d - vistaPiatta.piatto), phi = e / vistaPiatta.R;
+  const s = Math.sin(phi), c = Math.cos(phi), w = vistaPiatta.rotondo, q = vistaPiatta.radiale;
+  // [raggio orizzontale, quota, direzione della quota (radiale, verticale)]
+  return [Math.min(d, vistaPiatta.piatto) + e * (1 - w) + vistaPiatta.R * s * w, -vistaPiatta.R * (1 - c), -s * q, 1 - q + c * q];
+}
 function piegaPunto(px, py, pz) {
-  const W = world.W, H = world.H, R = vistaPiatta.R;
+  const W = world.W, H = world.H;
   let lx = px - vistaPiatta.cx, lz = pz - vistaPiatta.cz;
   lx -= W * Math.floor(lx / W + 0.5); lz -= H * Math.floor(lz / H + 0.5);
   const d = Math.hypot(lx, lz);
-  const piattoV = [lx, py, lz];
-  if (d < 1e-5) return [0, py * vistaPiatta.piega + piattoV[1] * (1 - vistaPiatta.piega), 0];
-  const th = Math.min(d / R, Math.PI), r = R + py;
-  const sf = [(lx / d) * r * Math.sin(th), r * Math.cos(th) - R, (lz / d) * r * Math.sin(th)];
+  if (d < 1e-5) return [lx, py, lz];
+  const [r0, v0, ur, uv] = suolo(d);
+  const rad = r0 + py * ur, ver = v0 + py * uv;
+  const sf = [(lx / d) * rad, ver, (lz / d) * rad];
   const t = vistaPiatta.piega;
-  return [piattoV[0] * (1 - t) + sf[0] * t, piattoV[1] * (1 - t) + sf[1] * t, piattoV[2] * (1 - t) + sf[2] * t];
+  return [lx * (1 - t) + sf[0] * t, py * (1 - t) + sf[1] * t, lz * (1 - t) + sf[2] * t];
 }
 
 /**
@@ -476,13 +496,36 @@ function piegaPunto(px, py, pz) {
  * azimutale (è invertibile finché th < π): la cella piatta si legge lì.
  */
 function spiegaPunto(qx, qy, qz) {
-  const R = vistaPiatta.R;
   if (vistaPiatta.piega < 0.5) return [qx + vistaPiatta.cx, qy, qz + vistaPiatta.cz];
-  const r = Math.hypot(qx, qy + R, qz);
-  const y = r - R;
-  const th = Math.acos(Math.max(-1, Math.min(1, (qy + R) / (r || 1e-9))));
-  const d = th * R;
   const h = Math.hypot(qx, qz) || 1e-9;
+  const D = vistaPiatta.piatto + vistaPiatta.R * 1.309;   // φ ≤ 75°
+  if (vistaPiatta.radiale < 0.5) {
+    // quota verticale: h = r0(d) è monotona in d (fino a φ = 90°) → bisezione esatta
+    let lo = 0, hi = D;
+    for (let n = 0; n < 48; n++) { const d = (lo + hi) / 2; if (suolo(d)[0] < h) lo = d; else hi = d; }
+    const d = (lo + hi) / 2, [, v0] = suolo(d);
+    return [vistaPiatta.cx + (qx / h) * d, qy - v0, vistaPiatta.cz + (qz / h) * d];
+  }
+  // quota radiale: distanza minima dalla normale locale, con y nel range fisico
+  const valuta = (d) => {
+    const [r0, v0, ur, uv] = suolo(d);
+    const dx = h - r0, dy = qy - v0;
+    return [Math.abs(dx * uv - dy * ur), dx * ur + dy * uv];
+  };
+  const yMin = -vistaPiatta.R / 2, yMax = world.maxK + 2;
+  let best = -1, bestE = Infinity;
+  for (let n = 0; n <= 256; n++) {
+    const d = (D * n) / 256, [e, y] = valuta(d);
+    if (y < yMin || y > yMax) continue;
+    if (e < bestE) { bestE = e; best = d; }
+  }
+  if (best < 0) return [vistaPiatta.cx + (qx / h) * D, 0, vistaPiatta.cz + (qz / h) * D];
+  let lo = Math.max(0, best - D / 256), hi = Math.min(D, best + D / 256);
+  for (let n = 0; n < 40; n++) {
+    const m1 = lo + (hi - lo) * 0.382, m2 = lo + (hi - lo) * 0.618;
+    if (valuta(m1)[0] < valuta(m2)[0]) hi = m2; else lo = m1;
+  }
+  const d = (lo + hi) / 2, y = valuta(d)[1];
   return [vistaPiatta.cx + (qx / h) * d, y, vistaPiatta.cz + (qz / h) * d];
 }
 
@@ -494,7 +537,7 @@ function puntaPiatto(clientX, clientY) {
   const o = raycaster.ray.origin, d = raycaster.ray.direction;
   // marcia nello spazio piegato, campiona il mondo piatto
   let prev = null, pk = null;
-  const lim = vistaPiatta.R * Math.PI * 0.95;   // oltre th≈π la mappa non è invertibile
+  const lim = Math.min(world.W, world.H) / 2;   // la copia più vicina
   for (let t = 0; t < 400; t += 0.12) {
     const q = [o.x + d.x * t, o.y + d.y * t, o.z + d.z * t];
     const p = spiegaPunto(q[0], q[1], q[2]);
@@ -918,13 +961,14 @@ const MONDI = {
     },
   },
   piatto: {
-    nota: 'La quarta via: il mondo è una griglia PIATTA che si richiude su se stessa (un toro, come '
-      + 'Pac-Man) — cubi perfetti, zero singolarità. La sfera è solo il modo in cui la vedi: il '
-      + 'vertex shader la piega attorno a te. Cammina con WASD: il pianeta gira sotto i piedi e non '
-      + 'finisce mai. La distorsione c\'è, ma sta all\'orizzonte, non dove costruisci.',
+    nota: 'Il mondo è una griglia PIATTA che si richiude su se stessa (un toro) — cubi perfetti, '
+      + 'zero singolarità. La curvatura è solo nella vista, come in Animal Crossing: attorno alla '
+      + 'camera una zona è piatta al 100%, oltre il suolo cade con una parabola che NON schiaccia i '
+      + 'cubi (li abbassa e li inclina: prospettiva, non deformazione). La distorsione segue la '
+      + 'camera e sta sempre lontano da dove guardi. Vista da fuori non esiste: è un mondo da abitare.',
     taglie: { 16: 'Luna — 64×64', 32: 'Piccolo — 128×128', 48: 'Medio — 192×192', 64: 'Grande — 256×256', 96: 'Enorme — 384×384' },
     sezioni: ['sezCubi', 'sezVista', 'sezPiatto'],
-    comandi: '<b>WASD</b> cammina · <b>trascina</b> orbita attorno a te · <b>clic</b> piazza · <b>Shift+clic</b> scava',
+    comandi: '<b>WASD</b> cammina · <b>trascina</b> gira la camera · <b>rotella</b> avvicina · <b>clic</b> piazza · <b>Shift+clic</b> scava',
     stat: (w) => {
       const facce = meshVoxel?.geometry.userData.count ?? 0;
       return [
@@ -933,7 +977,8 @@ const MONDI = {
         ['Facce disegnate', `${facce.toLocaleString('it-IT')} (${(facce * 2).toLocaleString('it-IT')} △)`],
         ['Distorsione dei cubi', '0 — perfetti, per costruzione'],
         ['Singolarità', '0 — il toro ha χ = 0'],
-        ['Posizione', `${vistaPiatta.cx.toFixed(1)}, ${vistaPiatta.cz.toFixed(1)}`],
+        ['Giocatore', `${giocatore.x.toFixed(1)}, ${giocatore.z.toFixed(1)}`],
+        ['Zona piatta', `${vistaPiatta.piatto} celle attorno alla camera`],
         ['Tetto costruzione', `${w.maxK} strati`],
       ];
     },
@@ -1034,6 +1079,20 @@ function costruisciUI() {
     $('vPiegaPiatto').textContent = vistaPiatta.piega.toFixed(2);
     aggiornaUniformPiatto();
   });
+  $('torriRadiali').addEventListener('change', (e) => {
+    vistaPiatta.radiale = e.target.checked ? 1 : 0;
+    aggiornaUniformPiatto();
+  });
+  $('rotondo').addEventListener('input', (e) => {
+    vistaPiatta.rotondo = +e.target.value;
+    $('vRotondo').textContent = vistaPiatta.rotondo.toFixed(2);
+    aggiornaUniformPiatto();
+  });
+  $('zonaPiatta').addEventListener('input', (e) => {
+    vistaPiatta.piatto = +e.target.value;
+    $('vZonaPiatta').textContent = vistaPiatta.piatto.toFixed(0);
+    aggiornaUniformPiatto();
+  });
   $('raggioPiatto').addEventListener('input', (e) => {
     vistaPiatta.R = world.R * (+e.target.value);
     $('vRaggioPiatto').textContent = '×' + (+e.target.value).toFixed(2);
@@ -1117,10 +1176,13 @@ function aggiornaUniformPiatto() {
   if (!piatto()) return;
   const u = matVoxel.userData.uniforms;
   u.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
-  u.uRaggio.value = vistaPiatta.R; u.uPiega.value = vistaPiatta.piega;
+  u.uRaggio.value = vistaPiatta.R; u.uPiega.value = vistaPiatta.piega; u.uPiatto.value = vistaPiatta.piatto;
+  u.uRotondo.value = vistaPiatta.rotondo; u.uRadiale.value = vistaPiatta.radiale;
   if (matCursPiatto) {
-    matCursPiatto.uniforms.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
-    matCursPiatto.uniforms.uRaggio.value = vistaPiatta.R; matCursPiatto.uniforms.uPiega.value = vistaPiatta.piega;
+    const c = matCursPiatto.uniforms;
+    c.uCentro.value.set(vistaPiatta.cx, 0, vistaPiatta.cz);
+    c.uRaggio.value = vistaPiatta.R; c.uPiega.value = vistaPiatta.piega;
+    c.uPiatto.value = vistaPiatta.piatto; c.uRotondo.value = vistaPiatta.rotondo; c.uRadiale.value = vistaPiatta.radiale;
   }
 }
 
@@ -1144,10 +1206,23 @@ function cammina() {
   if (tasti.has('d')) { mx += dx.x; mz += dx.z; }
   if (tasti.has('a')) { mx -= dx.x; mz -= dx.z; }
   const v = 14 * dt;
-  vistaPiatta.cx = world.wx(vistaPiatta.cx + mx * v);
-  vistaPiatta.cz = world.wz(vistaPiatta.cz + mz * v);
-  aggiornaUniformPiatto();
+  giocatore.x = world.wx(giocatore.x + mx * v);
+  giocatore.z = world.wz(giocatore.z + mz * v);
   aggiornaPannello();
+}
+
+/**
+ * Il centro di piega è la proiezione della camera sul suolo. La camera
+ * three vive nello spazio PIEGATO con l'origine sul giocatore; la sua
+ * posizione piatta è giocatore + offset (piatto vicino al centro).
+ */
+function aggiornaCentroPiega() {
+  if (!piatto()) return;
+  const cx = world.wx(giocatore.x + camera.position.x);
+  const cz = world.wz(giocatore.z + camera.position.z);
+  if (Math.abs(cx - vistaPiatta.cx) < 1e-6 && Math.abs(cz - vistaPiatta.cz) < 1e-6) return;
+  vistaPiatta.cx = cx; vistaPiatta.cz = cz;
+  aggiornaUniformPiatto();
 }
 
 function sincronizzaModo() {
@@ -1173,6 +1248,7 @@ function loop() {
   requestAnimationFrame(loop);
   cammina();
   controls.update();
+  aggiornaCentroPiega();
   renderer.render(scene, camera);
   const ora = performance.now();
   acc += ora - ultimo; ultimo = ora; frame++;
