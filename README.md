@@ -51,6 +51,32 @@ le uniche uscite vere sono **cambiare poligono** (esagoni: picco 0.28, ma prismi
 **togliere la griglia** (mesh dinamica). Il «cubo smussato» resta nel laboratorio come esperimento
 fallito onesto.
 
+**Conferme dall'esterno, cercate dopo** (fonti lette, non citate a memoria):
+
+- Il conto del pentagono: ogni vertice di un pentagono fra esagoni fa 120+120+108 = 348°, cioè
+  **12° di deficit per vertice** contro i **90° concentrati in un vertice** del cubo — 7,5 volte
+  più debole per punto e senza mulinello. Con Eulero i due totali coincidono: 8×90 = 12×60 = 720.
+- **[PlanetSmith](https://store.steampowered.com/app/2539340/PlanetSmith/)** (pianeti a prismi
+  esagonali, Steam) argomenta esattamente questo nel devlog *Hex vs Cubes*: «con i quadrati tutta la
+  distorsione si concentra su 8 punti; con gli esagoni è spalmata su 12 punti ed è molto meno
+  visibile — e i quadrati hanno angoli retti perfetti, quindi anche piccole distorsioni si notano
+  subito». Ammette il prezzo: la casa «quadrata» va costruita in diagonale, e «quasi tutti dicono
+  che per costruire vincono i cubi».
+- **[H3](https://h3geo.org/docs/core-library/restable/)** (griglia esagonale di Uber): il pentagono
+  è ~0,50 dell'esagono medio, e gli esagoni vicini ai pentagoni sono più piccoli e «lopsided»
+  (rapporto d'area fra esagoni fino a 1,99). Il difetto esagonale c'è, ma è «una faccia un po'
+  più piccola», non un vertice che ruota tre griglie.
+- **[Red Blob Games](https://www.redblobgames.com/x/1640-hexagon-tiling-of-sphere/)**: i pentagoni
+  restano zone problematiche; *Before We Leave* «li nasconde sotto montagne e oceani» — lo stesso
+  cerotto dei nostri laghi. Sui Goldberg si può **ruotare la griglia** perché i 12 pentagoni cadano
+  dove si vuole (Kronnect).
+- Cubed sphere in meteorologia ([Nair, NCAR](https://www2.mmm.ucar.edu/projects/global_cores/Nair.pdf)):
+  la griglia *conforme pura* porta il rapporto fra celle a ≈10 con celle minuscole agli angoli, «dove
+  le linee si incrociano a 120° e l'ortogonalità si rompe» — è la ragione per cui la nostra è
+  *quasi*-conforme con un limite sulla scala, non conforme pura.
+- **Blocky Planet**: agli angoli «una casa si ripiega su se stessa e i blocchi si sovrascrivono» —
+  la conferma indipendente che il problema visto qui è il problema, non un bug del nostro codice.
+
 ---
 
 ## Il mondo a gusci (`src/gusci.js`)

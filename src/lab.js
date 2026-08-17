@@ -142,8 +142,11 @@ function verdetto() {
   <b>peggiora</b>, misurato, non stimato.</p>
   <p><b>Le due uscite vere dal vincolo</b> sono cambiare poligono o togliere la griglia:</p>
   <ul>
-    <li><b>Esagoni</b>: il picco scende da 1.00 a 0.28 — un pentagono fra esagoni è un difetto mite, non un mulinello.
-      Ma i blocchi non sono cubi: prismi esagonali, e cambia il gioco.</li>
+    <li><b>Esagoni</b>: il picco scende da 1.00 a 0.28 — un pentagono fra esagoni è un difetto mite, non un mulinello
+      (12° di deficit per vertice contro i 90° del cubo: 7,5× più debole per punto). Ma i blocchi non sono cubi:
+      prismi esagonali, e cambia il gioco. È la strada di <a href="https://store.steampowered.com/app/2539340/PlanetSmith/"
+      style="color:var(--acc)">PlanetSmith</a>, il cui devlog «Hex vs Cubes» arriva alle stesse conclusioni — inclusa
+      quella che «per costruire, quasi tutti dicono che vincono i cubi».</li>
     <li><b>Mesh dinamica</b> (nel sandbox: «Tipo di mondo → Mesh dinamica»): niente griglia visibile, quindi
       distorsione visibile zero per costruzione. Si scava e si costruisce col pennello; i mobili si posano su
       una griglia <i>logica</i> che può essere il cubed sphere conforme — non ha bordi da mostrare, quindi il suo
